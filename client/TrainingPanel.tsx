@@ -13,6 +13,21 @@ export default function TrainingPanel({accountId,workouts,getToken,liftHistory,h
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [loaded,setLoaded]=useState(false);
+  const [aiAvailable,setAiAvailable]=useState(false);
+  const [aiBusy,setAiBusy]=useState(false);
+  const [proposal,setProposal]=useState<{week:string;days:string[]}|null>(null);
+  useEffect(()=>{
+    let current=true;
+    if(accountId)void (async()=>{
+      try{
+        const token=await getToken();
+        const response=await fetch("/api/planner",{headers:token?{Authorization:"Bearer "+token}:{}});
+        const payload=await response.json() as {available?:boolean};
+        if(current)setAiAvailable(response.ok&&payload.available===true);
+      }catch{if(current)setAiAvailable(false);}
+    })();
+    return ()=>{current=false;};
+  },[accountId,getToken]);
   const key=accountId?"stride-plans-v1:"+accountId:null;
   useEffect(()=>{try{setPlans(key?JSON.parse(localStorage.getItem(key)??"{}"):{});}catch{setPlans({});}setLoaded(true);},[key]);
   const savePlans=(next:Record<string,string>)=>{setPlans(next);if(key)try{localStorage.setItem(key,JSON.stringify(next));}catch{setError("Calendar could not be saved on this device.");}};
@@ -28,6 +43,24 @@ export default function TrainingPanel({accountId,workouts,getToken,liftHistory,h
     const suggested=suggestWeek(liftHistory,workouts,week,goal,readiness);
     savePlans({...plans,...Object.fromEntries(days.map((d,i)=>[d,suggested[i]]))});
   };
+  const requestAI=async()=>{
+    if(!aiAvailable||aiBusy||!historyAvailable||!listAvailable)return;
+    if(!window.confirm("Send a seven-day training summary, exercise names, suggested loads and distances, and your selected goal/readiness to OpenAI? Your notes, email, and account ID are not included. API usage may be billed to the app owner."))return;
+    setAiBusy(true);setError("");setProposal(null);
+    try{
+      const token=await getToken();
+      const response=await fetch("/api/planner",{method:"POST",headers:{"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},body:JSON.stringify({goal,readiness,sessions:suggestWeek(liftHistory,workouts,week,goal,readiness)})});
+      const result=await response.json() as {days?:string[];error?:string};
+      if(!response.ok||!Array.isArray(result.days)||result.days.length!==7||!result.days.every(d=>typeof d==="string"))throw Error(result.error??"AI planning failed.");
+      setProposal({week,days:result.days});
+    }catch(e){setError(e instanceof Error?e.message:"AI planning failed.");}finally{setAiBusy(false);}
+  };
+  const applyProposal=()=>{
+    if(!proposal||proposal.week!==week)return;
+    if(days.some(d=>plans[d]?.trim())&&!window.confirm("Replace this week's existing plans with the reviewed AI proposal?"))return;
+    savePlans({...plans,...Object.fromEntries(days.map((d,i)=>[d,proposal.days[i]]))});
+    setProposal(null);
+  };
   return <section className="training-panel" aria-label="Training tools">
     <header><div><span className="workouts-overline">TRAINING TOOLS</span><h2>Plan &amp; measure</h2></div><button type="button" className="workouts-button workouts-button-quiet" disabled={busy||!listAvailable} onClick={()=>void exportData()}>{busy?"Exporting…":"Export workout CSV"}</button></header>
     {error&&<p role="alert">{error}</p>}
@@ -41,7 +74,8 @@ export default function TrainingPanel({accountId,workouts,getToken,liftHistory,h
       <div className="training-week"><button type="button" onClick={()=>setWeek(shiftWeek(week,-1))}>Previous week</button><strong>{week} – {end}</strong><button type="button" onClick={()=>setWeek(shiftWeek(week,1))}>Next week</button></div>
       <div className="training-days">{days.map(d=><label key={d}><strong>{d}</strong><textarea rows={2} maxLength={2000} value={plans[d]??""} onChange={e=>savePlans({...plans,[d]:e.target.value})} placeholder="Plan a session"/><small>{workouts.filter(w=>w.performed_on.slice(0,10)===d).map(w=>w.title).join(" · ")||"No logged sessions"}</small></label>)}</div>
       <p>Plans are stored on this browser only; completed sessions use your existing account history.</p>
-      <div className="training-planner"><h3>Training plan assistant (rule-based preview)</h3><label>Goal <select value={goal} onChange={e=>setGoal(e.target.value as typeof goal)}><option value="balanced">Balanced</option><option value="strength">Strength</option><option value="running">Running</option></select></label><label>Readiness <select value={readiness} onChange={e=>setReadiness(e.target.value as typeof readiness)}><option value="normal">Normal</option><option value="low">Reduced workload</option></select></label><button type="button" className="workouts-button workouts-button-primary" disabled={!loaded||!historyAvailable||!listAvailable} onClick={generate}>Suggest week</button><p>Uses recent logged lifts and runs. Review suggestions, adjust for recovery, and stop if an exercise causes pain. No external AI service is connected.</p></div>
+      <div className="training-planner"><h3>Training plan assistant</h3><label>Goal <select value={goal} onChange={e=>setGoal(e.target.value as typeof goal)}><option value="balanced">Balanced</option><option value="strength">Strength</option><option value="running">Running</option></select></label><label>Readiness <select value={readiness} onChange={e=>setReadiness(e.target.value as typeof readiness)}><option value="normal">Normal</option><option value="low">Reduced workload</option></select></label><button type="button" className="workouts-button workouts-button-primary" disabled={!loaded||!historyAvailable||!listAvailable} onClick={generate}>Suggest week</button><button type="button" className="workouts-button workouts-button-quiet" disabled={!aiAvailable||aiBusy||!historyAvailable||!listAvailable} onClick={()=>void requestAI()}>{aiBusy?"Generating…":"Generate with AI"}</button><p>Uses recent logged lifts and runs. Review all suggestions, keep effort comfortable when recovery is limited, and stop if an exercise causes pain. {aiAvailable?"AI proposals are optional and must be reviewed before applying.":"AI requires server configuration; rule-based suggestions work without an API key."}</p></div>
+      {proposal&&<section aria-label="AI plan preview"><h3>Review AI proposal for {proposal.week}</h3><p>AI can make mistakes. Compare each day with your recent training and reduce or skip work if needed.</p>{calendarDays(proposal.week).map((d,i)=><label key={d} className="training-proposal-day"><strong>{d}</strong><textarea maxLength={1200} rows={3} value={proposal.days[i]} onChange={e=>setProposal({...proposal,days:proposal.days.map((p,j)=>i===j?e.target.value:p)})}/></label>)}<button type="button" disabled={week!==proposal.week} className="workouts-button workouts-button-primary" onClick={applyProposal}>Apply reviewed plan</button> <button type="button" className="workouts-button workouts-button-quiet" onClick={()=>setProposal(null)}>Discard proposal</button></section>}
     </details>
   </section>;
 }

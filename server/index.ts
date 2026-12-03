@@ -8,6 +8,7 @@ import { createGoalsRouter } from "./goals.js";
 import { createProgressRouter } from "./progress.js";
 import { createTemplatesRouter } from "./templates.js";
 import { createWorkoutsRouter } from "./workouts.js";
+import { createPlannerRouter } from "./planner.js";
 
 const requiredEnvironment = [
   "CLERK_PUBLISHABLE_KEY",
@@ -162,6 +163,15 @@ app.use(
     return isAuthenticated ? userId : null;
   }),
 );
+
+app.use("/api/planner", createPlannerRouter(request => {
+  const {isAuthenticated,userId}=getAuth(request);
+  return isAuthenticated?userId:null;
+},{
+  apiKey:process.env.OPENAI_API_KEY??"",
+  model:process.env.AI_PLANNER_MODEL??"",
+  allowedUsers:new Set((process.env.AI_PLANNER_ALLOWED_USER_IDS??"").split(",").map(id=>id.trim()).filter(Boolean)),
+}));
 
 app.get("/api/health", (_request, response) => {
   response.json({ status: "ok" });

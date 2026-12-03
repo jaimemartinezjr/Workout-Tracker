@@ -300,8 +300,8 @@ export default function Workouts({
     if (!allowDiscard()) return;
     ++requestVersion.current;
     setDetailLoading(false);
-    setActiveDetail(null);
     if (recoveryAvailable && !draftDirty && !window.confirm("Replace the saved recovery draft?")) return;
+    setActiveDetail(null);
     clearRecovery();
     const fresh = newDraft();
     baseline.current = draftSignature(fresh);
