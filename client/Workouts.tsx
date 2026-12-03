@@ -48,7 +48,7 @@ type Props = {
   onDistanceUnitChange: (distanceUnit: "km" | "mi") => Promise<void>;
 };
 
-import { type WorkoutDraft, type ExerciseDraft, KG_PER_LB, KM_PER_MI, createExerciseDraft, exerciseErrorKey, newDraft, exerciseDraftsFromSets, draftFromDetail, draftFromTemplate, formatPace } from "./workoutDraft";
+import { type WorkoutDraft, type ExerciseDraft, KG_PER_LB, KM_PER_MI, createExerciseDraft, exerciseErrorKey, newDraft, exerciseDraftsFromSets, draftFromDetail, draftFromTemplate, formatPace, draftSignature, expandIndividualSets } from "./workoutDraft";
 import { exerciseSuggestions, previousSets } from "./trainingTools";
 import TrainingPanel from "./TrainingPanel";
 import { getProgressOverview, type LiftHistoryPoint } from "./progressApi";
@@ -92,14 +92,17 @@ export default function Workouts({
   const [templateSourceWorkout, setTemplateSourceWorkout] = useState<WorkoutDetail | null>(null);
   const [exerciseOrderMessage, setExerciseOrderMessage] = useState("");
   const [liftHistory, setLiftHistory] = useState<LiftHistoryPoint[]>([]);
+  const [historyAvailable, setHistoryAvailable] = useState(false);
+  const baseline = useRef<string | null>(null);
   const [recoveryAvailable, setRecoveryAvailable] = useState(false);
   const requestVersion = useRef(0);
   const storageKey = accountId ? "stride-draft-v1:" + accountId : null;
-  const draftDirty = editing && draft !== null;
+  const draftDirty = editing && draft !== null && draftSignature(draft) !== baseline.current;
   useEffect(() => {
     let current = true;
+    setHistoryAvailable(false);
     getProgressOverview(getToken, localWeekStart()).then(data => {
-      if (current) setLiftHistory(data.lift_points);
+      if (current) { setLiftHistory(data.lift_points); setHistoryAvailable(true); }
     }).catch(() => { if (current) setLiftHistory([]); });
     return () => { current = false; };
   }, [getToken, progressRefreshKey]);
@@ -121,9 +124,9 @@ export default function Workouts({
     setRecoveryAvailable(false);
   };
   const allowDiscard = () => {
-    if (saving || deleting) return false;
+    if (saving || deleting || updatingWeightUnit || updatingDistanceUnit) return false;
     if (draftDirty && !window.confirm("Discard this unsaved session?")) return false;
-    clearRecovery();
+    if (draftDirty) clearRecovery();
     return true;
   };
   const recoverDraft = async () => {
@@ -138,6 +141,7 @@ export default function Workouts({
       const version = ++requestVersion.current;
       const detail = saved.id ? await getWorkout(getToken, saved.id) : null;
       if (version !== requestVersion.current) return;
+      baseline.current = detail ? draftSignature(draftFromDetail(detail,weightUnit,distanceUnit)) : null;
       setActiveDetail(detail); setDraft(saved.draft); setEditing(true); setDetailLoading(false); setRecoveryAvailable(false);
     } catch { setFormError("The saved draft could not be restored."); }
   };
@@ -152,6 +156,7 @@ export default function Workouts({
   }, []);
 
   const applyTemplate = (template: WorkoutTemplate) => {
+    if (saving || deleting || updatingWeightUnit || updatingDistanceUnit) return;
     const draftHasContent = Boolean(draft && (
       draft.title.trim() ||
       draft.notes.trim() ||
@@ -169,8 +174,10 @@ export default function Workouts({
     ) {
       return;
     }
+    if (recoveryAvailable && !draftDirty && !window.confirm("Replace the saved recovery draft?")) return;
     ++requestVersion.current;
     setDetailLoading(false);
+    baseline.current = null;
     clearRecovery();
     setActiveDetail(null);
     setDraft(draftFromTemplate(template, weightUnit, distanceUnit));
@@ -294,7 +301,11 @@ export default function Workouts({
     ++requestVersion.current;
     setDetailLoading(false);
     setActiveDetail(null);
-    setDraft(newDraft());
+    if (recoveryAvailable && !draftDirty && !window.confirm("Replace the saved recovery draft?")) return;
+    clearRecovery();
+    const fresh = newDraft();
+    baseline.current = draftSignature(fresh);
+    setDraft(fresh);
     setEditing(true);
     setDetailError("");
     setFormError("");
@@ -385,7 +396,7 @@ export default function Workouts({
   };
 
   const changeWeightUnit = async (nextUnit: "kg" | "lb") => {
-    if (nextUnit === weightUnit || updatingWeightUnit) return;
+    if (nextUnit === weightUnit || updatingWeightUnit || saving || detailLoading) return;
     setUpdatingWeightUnit(true);
     setWeightUnitError("");
     try {
@@ -410,7 +421,7 @@ export default function Workouts({
   };
 
   const changeDistanceUnit = async (nextUnit: "km" | "mi") => {
-    if (nextUnit === distanceUnit || updatingDistanceUnit) return;
+    if (nextUnit === distanceUnit || updatingDistanceUnit || saving || detailLoading) return;
     setUpdatingDistanceUnit(true);
     setDistanceUnitError("");
     try {
@@ -492,6 +503,7 @@ export default function Workouts({
         showFieldErrors(errors);
         return null;
       }
+      if (sets.length > 1000) { setFormError("A session can contain at most 1,000 sets."); return null; }
       setFieldErrors({});
       return { title, activity_type: "strength", performed_on: draft.performed_on, notes: draft.notes.trim(), sets };
     }
@@ -521,7 +533,7 @@ export default function Workouts({
       notes: draft.notes.trim(),
       runDetails: {
         distance_km: Number((distance * (distanceUnit === "mi" ? KM_PER_MI : 1)).toFixed(5)),
-        pace_seconds_per_km: Math.round(paceToSecondsPerKm(paceSecondsPerUnit!, distanceUnit)),
+        pace_seconds_per_km: activeDetail?.runDetails && draft.pace === formatPaceInput(paceFromSecondsPerKm(activeDetail.runDetails.pace_seconds_per_km, distanceUnit)) ? Number(activeDetail.runDetails.pace_seconds_per_km) : Math.round(paceToSecondsPerKm(paceSecondsPerUnit!, distanceUnit)),
         calories,
       },
     };
@@ -619,7 +631,7 @@ export default function Workouts({
 
       {recoveryAvailable && <div role="status"><button type="button" className="workouts-button workouts-button-quiet" onClick={() => void recoverDraft()}>Restore unsaved session</button> <button type="button" className="workouts-text-button" onClick={clearRecovery}>Discard saved draft</button></div>}
       {formError && !editing && <p role="alert">{formError}</p>}
-      <TrainingPanel accountId={accountId} workouts={workouts} getToken={getToken} liftHistory={liftHistory} weightUnit={weightUnit} distanceUnit={distanceUnit} />
+      <TrainingPanel accountId={accountId} workouts={workouts} getToken={getToken} liftHistory={liftHistory} historyAvailable={historyAvailable} listAvailable={!listLoading && !listError} weightUnit={weightUnit} distanceUnit={distanceUnit} />
       <TemplatesPanel
         getToken={getToken}
         weightUnit={weightUnit}
@@ -908,7 +920,10 @@ export default function Workouts({
                             aria-invalid={Boolean(fieldErrors[exerciseErrorKey("exercise", exercise.id)])}
                             aria-describedby={fieldErrors[exerciseErrorKey("exercise", exercise.id)] ? `exercise-${exercise.id}-error` : undefined}
                           />
-                          {exercise.exercise_name.trim() && <small className="workout-hint">{previousSets(liftHistory, exercise.exercise_name, draft.performed_on, activeDetail?.workout.id).map(s => `${Number((s.weight_kg * (weightUnit === "lb" ? 1 / KG_PER_LB : 1)).toFixed(2))} × ${s.reps}`).join(" · ") || "No previous sets"} {weightUnit}</small>}
+                          {historyAvailable && exercise.exercise_name.trim() && (() => {
+                            const previous = previousSets(liftHistory, exercise.exercise_name, draft.performed_on, activeDetail?.workout.id);
+                            return previous.length ? <small className="workout-hint previous-set-hint">Last ({previous[0].performed_on}): {previous.map(s => `${Number((s.weight_kg * (weightUnit === "lb" ? 1 / KG_PER_LB : 1)).toFixed(2))} × ${s.reps}`).join(" · ")} {weightUnit}</small> : null;
+                          })()}
                           {fieldErrors[exerciseErrorKey("exercise", exercise.id)] && <span className="exercise-field-error" id={`exercise-${exercise.id}-error`}>{fieldErrors[exerciseErrorKey("exercise", exercise.id)]}</span>}
                         </label>
                         <label className="exercise-field exercise-sets">
@@ -967,7 +982,11 @@ export default function Workouts({
                       </div>
                     ))}
                   </div>
-                  <button type="button" className="workouts-text-button" onClick={() => setDraft(current => current ? {...current, exercises: current.exercises.flatMap(e => Array.from({length: Math.min(100, Math.max(1, Math.floor(Number(e.set_count) || 1)))}, () => createExerciseDraft({exercise_name:e.exercise_name,weight:e.weight,reps:e.reps,set_count:"1"})))} : current)}>Expand to individual sets</button>
+                  <button type="button" className="workouts-text-button" onClick={() => {
+                    const next = expandIndividualSets(draft);
+                    if (next === draft) { setFormError("Correct set counts before expanding individual sets."); return; }
+                    setDraft(next); setFieldErrors({}); setFormError("");
+                  }}>Expand to individual sets</button>
                   <p className="workouts-sr-only" role="status" aria-live="polite">{exerciseOrderMessage}</p>
                   <p className="workout-hint">Drag exercises or use the arrow buttons to change their order for this session. Your template stays unchanged.</p>
                   <p className="workout-hint">Log sets × reps at one load, for example 3 sets × 5 reps at 275 {weightUnit}.</p>
@@ -1072,7 +1091,7 @@ export default function Workouts({
                           <span className="detail-set-index">{String(index + 1).padStart(2, "0")}</span>
                           <strong>{exercise.exercise_name}</strong>
                           <span>{exercise.set_count} sets × {exercise.reps} reps</span>
-                          <span>{exercise.weight} <i>{weightUnit}</i></span>
+                          <span>{Number(Number(exercise.weight).toFixed(2))} <i>{weightUnit}</i></span>
                         </div>
                       ))}
                     </div>
@@ -1080,7 +1099,7 @@ export default function Workouts({
                 </div>
               ) : activeDetail.runDetails ? (
                 <div className="run-summary">
-                  <div><span>DISTANCE</span><strong>{Number((activeDetail.runDetails.distance_km * (distanceUnit === "mi" ? 1 / KM_PER_MI : 1)).toFixed(5))}<i>{distanceUnit}</i></strong></div>
+                  <div><span>DISTANCE</span><strong>{Number((activeDetail.runDetails.distance_km * (distanceUnit === "mi" ? 1 / KM_PER_MI : 1)).toFixed(2))}<i>{distanceUnit}</i></strong></div>
                   <div><span>PACE</span><strong>{formatPace(activeDetail.runDetails.pace_seconds_per_km, distanceUnit)}</strong></div>
                   <div><span>CALORIES</span><strong>{activeDetail.runDetails.calories == null ? "Not logged" : <>{activeDetail.runDetails.calories}<i>kcal</i></>}</strong></div>
                 </div>
@@ -1105,7 +1124,11 @@ export default function Workouts({
                   Save as template
                 </button>
                 <button className="workouts-button workouts-button-primary" type="button" onClick={() => {
-                  setDraft(draftFromDetail(activeDetail, weightUnit, distanceUnit));
+                  if (recoveryAvailable && !window.confirm("Replace the saved recovery draft?")) return;
+                  clearRecovery();
+                  const original = draftFromDetail(activeDetail, weightUnit, distanceUnit);
+                  baseline.current = draftSignature(original);
+                  setDraft(original);
                   setEditing(true);
                   setFormError("");
                   setFieldErrors({});

@@ -145,3 +145,13 @@ export function formatPace(secondsPerKm: number, distanceUnit: "km" | "mi") {
   return `${whole}:${String(seconds).padStart(2, "0")} / ${distanceUnit}`;
 }
 
+
+// Ignore editor-only row IDs when comparing an editable draft with its original values.
+export function draftSignature(draft: WorkoutDraft) {
+  return JSON.stringify({...draft, exercises:draft.exercises.map(({id: _id,...e})=>e)});
+}
+export function expandIndividualSets(draft: WorkoutDraft): WorkoutDraft {
+  if(draft.exercises.some(e=>!Number.isInteger(Number(e.set_count))||Number(e.set_count)<1||Number(e.set_count)>100)) return draft;
+  if(draft.exercises.reduce((n,e)=>n+Number(e.set_count),0)>1000) return draft;
+  return {...draft,exercises:draft.exercises.flatMap(e=>Array.from({length:Number(e.set_count)},()=>createExerciseDraft({exercise_name:e.exercise_name,weight:e.weight,reps:e.reps,set_count:"1"})))};
+}

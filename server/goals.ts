@@ -75,7 +75,7 @@ function validateGoal(body: unknown): ValidationResult {
     if (
       typeof input.target_distance_km !== "number" ||
       !Number.isFinite(input.target_distance_km) ||
-      input.target_distance_km <= 0 ||
+      input.target_distance_km < 0.0005 ||
       input.target_distance_km > 99999.999
     ) {
       return { ok: false, error: "Enter a target distance greater than zero." };

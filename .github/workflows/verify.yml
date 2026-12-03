@@ -15,6 +15,9 @@ jobs:
         with:
           node-version: '24'
           cache: npm
+      - name: Use public npm registry on GitHub runners
+        run: |
+          node -e "const fs=require('node:fs');const file='package-lock.json';const lock=fs.readFileSync(file,'utf8');fs.writeFileSync(file,lock.replaceAll('http://package-firewall.replit.internal/npm/','https://registry.npmjs.org/'))"
       - run: npm ci
       - run: npm run build
       - run: npx playwright install --with-deps chromium

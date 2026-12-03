@@ -50,10 +50,11 @@ export function workoutCsv(details:WorkoutDetail[]) {
   return rows.map(row=>row.map(csvCell).join(",")).join("\r\n");
 }
 export function suggestWeek(history:LiftHistoryPoint[],workouts:WorkoutListItem[],start:string,goal:"strength"|"balanced"|"running",readiness:"normal"|"low") {
-  const names=exerciseSuggestions(history);
-  const familiar=names.filter(n=>history.some(p=>exerciseKey(p.exercise_name)===exerciseKey(n)));
+  const prior=history.filter(p=>p.performed_on.slice(0,10)<start);
+  const names=exerciseSuggestions(prior);
+  const familiar=names.filter(n=>prior.some(p=>exerciseKey(p.exercise_name)===exerciseKey(n)));
   const lifts=familiar.slice(0,4).map(name=>{
-    const sets=previousSets(history,name,start);
+    const sets=previousSets(prior,name,start);
     const last=sets.reduce<LiftHistoryPoint|undefined>((best,s)=>!best||s.weight_kg>best.weight_kg?s:best,undefined);
     return last?name+": "+Math.min(3,sets.length)+" sets × "+last.reps+" reps at "+(last.weight_kg*(readiness==="low"?0.8:1)).toFixed(1)+" kg":name;
   });
@@ -61,5 +62,5 @@ export function suggestWeek(history:LiftHistoryPoint[],workouts:WorkoutListItem[
   const recent=workouts.filter(w=>w.activity_type==="run"&&w.performed_on.slice(0,10)<start).sort((a,b)=>b.performed_on.localeCompare(a.performed_on))[0];
   const run=recent?.distance_km?"Easy run up to "+(Number(recent.distance_km)*(readiness==="low"?0.6:0.8)).toFixed(1)+" km":"Easy run or walk, conversational effort";
   const plan=goal==="running"?[run,"Recovery / mobility",strength,"Easy run or walk","Rest",run,"Rest"]:goal==="strength"?[strength,"Easy walk",strength,"Rest",strength,"Recovery / mobility","Rest"]:[strength,run,"Recovery / mobility",strength,"Rest",run,"Rest"];
-  return readiness==="low"?plan.map((p,i)=>i===2||i===4?"Rest / recovery":p):plan;
+  return readiness==="low"?plan.map((p,i)=>i===2||i===4||i===5?"Rest / recovery":p):plan;
 }

@@ -271,7 +271,7 @@ async function loadWorkoutDetail(
   userId: string,
 ) {
   const workoutResult = await database.query(
-    `SELECT id, title, activity_type, performed_on, notes, created_at
+    `SELECT id, title, activity_type, performed_on::text AS performed_on, notes, created_at
      FROM workouts
      WHERE id = $1 AND user_id = $2`,
     [workoutId, userId],
@@ -290,7 +290,7 @@ async function loadWorkoutDetail(
        ORDER BY ls.set_number, ls.exercise_name, ls.id`,
       [workoutId, userId],
     );
-    return { workout, sets: setsResult.rows, runDetails: null };
+    return { workout, sets: setsResult.rows.map(row => ({...row,weight_kg:Number(row.weight_kg)})), runDetails: null };
   }
 
   const runResult = await database.query(
@@ -303,7 +303,7 @@ async function loadWorkoutDetail(
   return {
     workout,
     sets: [],
-    runDetails: runResult.rows[0] ?? null,
+    runDetails: runResult.rows[0] ? {...runResult.rows[0],distance_km:Number(runResult.rows[0].distance_km)} : null,
   };
 }
 
@@ -338,7 +338,7 @@ export function createWorkoutsRouter(
 
     try {
       const result = await database.query(
-        `SELECT w.id, w.title, w.activity_type, w.performed_on, w.notes, w.created_at,
+        `SELECT w.id, w.title, w.activity_type, w.performed_on::text AS performed_on, w.notes, w.created_at,
                 COALESCE(
                   (SELECT ARRAY_AGG(DISTINCT ls.exercise_name ORDER BY ls.exercise_name)
                    FROM lifting_sets ls

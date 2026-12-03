@@ -15,7 +15,7 @@ See [schema.md](schema.md) for the database tables, columns, relationships, and 
 
 ## Live URL
 
-There is no live URL yet. Replit currently reports that this project has no active deployment. Publish the app in Replit to create a production URL, then add that URL here.
+Production URL supplied by the project owner: https://workout-tracker-jaimemartinez80.replit.app/. Deployment status should be verified in Replit before release.
 
 ## Tools used
 
@@ -58,3 +58,9 @@ Run `npm run test:data-isolation`. It starts the real Express workout router aga
 - `CLERK_SECRET_KEY`: private Clerk server key.
 - `DATABASE_URL`: PostgreSQL connection string.
 - `PORT`: optional server port (defaults to 3000).
+
+## Training tools (draft upgrade)
+
+Workout drafts can be recovered in the same browser session, scoped to the signed-in account. Calendar plans are stored on the current browser only, not synchronized to the database. The exercise library suggests common and historical names; aliases are used for previous-session references and advanced analytics without rewriting historical data. CSV export includes canonical kg/km and protects spreadsheet cells against formula injection. Expand a strength entry into individual sets to adjust weight and reps independently. Existing grouped logging remains available.
+
+GitHub Actions runs the build and all test files; its runner replaces Replit-internal registry URLs with public npm registry URLs in its temporary checkout while keeping locked versions and integrity hashes. The production lockfile is unchanged. No production migration or deployment is performed by the workflow.

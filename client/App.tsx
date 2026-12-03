@@ -17,7 +17,7 @@ type Account = {
 };
 
 function App() {
-  const { isLoaded, isSignedIn, getToken } = useAuth();
+  const { isLoaded, isSignedIn, getToken, userId } = useAuth();
   const [account, setAccount] = useState<Account | null>(null);
   const [accountError, setAccountError] = useState("");
 
@@ -90,7 +90,7 @@ function App() {
     return () => {
       isCurrent = false;
     };
-  }, [getToken, isLoaded, isSignedIn]);
+  }, [getToken, isLoaded, isSignedIn, userId]);
 
   return (
     <div className="app-shell">
@@ -176,7 +176,7 @@ function App() {
             <div className="loading-state">
               <p className="message message-error" role="alert">{accountError}</p>
             </div>
-          ) : account ? (
+          ) : account && account.id === userId ? (
             <Workouts
               key={account.id}
               accountId={account.id}
