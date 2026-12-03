@@ -98,6 +98,8 @@ export function validateWorkout(body: unknown): ValidationResult {
       return { ok: false, error: "Add at least one lifting set." };
     }
 
+    if (input.sets.length > 1000) return {ok:false,error:"A session can contain at most 1,000 sets."};
+    const seen = new Set<string>();
     const sets: LiftingSetInput[] = [];
     for (const item of input.sets) {
       if (!item || typeof item !== "object" || Array.isArray(item)) {
@@ -110,7 +112,7 @@ export function validateWorkout(body: unknown): ValidationResult {
       if (!exerciseName || exerciseName.length > 120) {
         return { ok: false, error: "Enter an exercise name for every set." };
       }
-      if (!Number.isInteger(set.set_number) || Number(set.set_number) < 1) {
+      if (!Number.isInteger(set.set_number) || Number(set.set_number) < 1 || Number(set.set_number) > 2147483647) {
         return {
           ok: false,
           error: "Set numbers must be whole numbers greater than zero.",
@@ -119,17 +121,20 @@ export function validateWorkout(body: unknown): ValidationResult {
       if (
         typeof set.weight_kg !== "number" ||
         !Number.isFinite(set.weight_kg) ||
-        set.weight_kg < 0
+        set.weight_kg < 0 || set.weight_kg > 99999.999
       ) {
         return { ok: false, error: "Enter a valid weight of zero or more." };
       }
-      if (!Number.isInteger(set.reps) || Number(set.reps) < 1) {
+      if (!Number.isInteger(set.reps) || Number(set.reps) < 1 || Number(set.reps) > 2147483647) {
         return {
           ok: false,
           error: "Reps must be a whole number greater than zero.",
         };
       }
 
+      const key = JSON.stringify([exerciseName, set.set_number]);
+      if (seen.has(key)) return {ok:false,error:"Duplicate exercise set numbers are not allowed."};
+      seen.add(key);
       sets.push({
         exercise_name: exerciseName,
         set_number: Number(set.set_number),
@@ -161,13 +166,13 @@ export function validateWorkout(body: unknown): ValidationResult {
   if (
     typeof runDetails.distance_km !== "number" ||
     !Number.isFinite(runDetails.distance_km) ||
-    runDetails.distance_km <= 0
+    runDetails.distance_km < 0.0005 || runDetails.distance_km > 99999.999
   ) {
     return { ok: false, error: "Enter a distance greater than zero." };
   }
   if (
     !Number.isInteger(runDetails.pace_seconds_per_km) ||
-    Number(runDetails.pace_seconds_per_km) <= 0
+    Number(runDetails.pace_seconds_per_km) <= 0 || Number(runDetails.pace_seconds_per_km) > 2147483647
   ) {
     return {
       ok: false,
@@ -180,7 +185,7 @@ export function validateWorkout(body: unknown): ValidationResult {
     calories !== null &&
     (typeof calories !== "number" ||
       !Number.isInteger(calories) ||
-      calories < 0)
+      calories < 0 || calories > 2147483647)
   ) {
     return {
       ok: false,

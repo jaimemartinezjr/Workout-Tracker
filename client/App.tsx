@@ -178,6 +178,8 @@ function App() {
             </div>
           ) : account ? (
             <Workouts
+              key={account.id}
+              accountId={account.id}
               getToken={getToken}
               weightUnit={account.weight_unit}
               distanceUnit={account.distance_unit}
