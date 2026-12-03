@@ -232,3 +232,29 @@ test("touch pointer dragging and move buttons work at 320px without overflow", a
     await context.close();
   }
 });
+
+test("unsaved workout survives refresh and requires confirmation before discard", async () => {
+  const page=await browser.newPage({viewport:{width:1280,height:1000}});
+  try {
+    await setup(page);
+    await page.getByLabel("Session name").fill("Recover this workout");
+    await page.getByLabel("Weight in kg for exercise 1").fill("62.5");
+    await page.waitForFunction(()=>Boolean(sessionStorage.getItem("stride-draft-v1:browser-test-account")?.includes("Recover this workout")));
+    page.once("dialog",dialog=>void dialog.dismiss());
+    await page.getByRole("button",{name:"Close session form",exact:true}).click();
+    assert.equal(await page.getByLabel("Session name").inputValue(),"Recover this workout");
+    const recovered=await page.evaluate(()=>sessionStorage.getItem("stride-draft-v1:browser-test-account"));
+    assert.ok(recovered);
+    page.on("dialog",dialog=>void dialog.accept());
+    await page.reload();
+    await page.getByRole("button",{name:"Restore unsaved session"}).click();
+    assert.equal(await page.getByLabel("Session name").inputValue(),"Recover this workout");
+    assert.equal(await page.getByLabel("Weight in kg for exercise 1").inputValue(),"62.5");
+    await page.getByRole("button",{name:"Expand to individual sets"}).click();
+    assert.equal(await page.locator(".exercise-row").count(),9);
+    await page.getByLabel("Weight in kg for exercise 2",{exact:true}).fill("65");
+    await page.getByRole("button",{name:"Save session",exact:true}).click();
+    await page.getByRole("button",{name:"Edit session",exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>sessionStorage.getItem("stride-draft-v1:browser-test-account")),null);
+  }finally{await page.close();}
+});

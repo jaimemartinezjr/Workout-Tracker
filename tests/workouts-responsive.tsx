@@ -14,6 +14,7 @@ createRoot(root).render(
     <div className="app-shell">
       <main className="workout-account-layout">
         <Workouts
+          accountId="browser-test-account"
           getToken={async () => "responsive-test-token"}
           weightUnit="kg"
           distanceUnit="km"

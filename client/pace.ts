@@ -7,7 +7,7 @@ export function parsePaceInput(value: string): number | null {
   if (!match) return null;
 
   const totalSeconds = Number(match[1]) * 60 + Number(match[2] ?? "0");
-  return totalSeconds > 0 ? totalSeconds : null;
+  return Number.isSafeInteger(totalSeconds) && totalSeconds > 0 ? totalSeconds : null;
 }
 
 export function formatPaceInput(totalSeconds: number): string {
