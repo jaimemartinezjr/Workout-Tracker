@@ -9,6 +9,22 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: workout_test
+          POSTGRES_PASSWORD: workout_test
+          POSTGRES_DB: workout_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U workout_test -d workout_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://workout_test:workout_test@localhost:5432/workout_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -20,6 +36,10 @@ jobs:
           node -e "const fs=require('node:fs');const file='package-lock.json';const lock=fs.readFileSync(file,'utf8');fs.writeFileSync(file,lock.replaceAll('http://package-firewall.replit.internal/npm/','https://registry.npmjs.org/'))"
       - run: npm ci
       - run: npm run build
+      - name: Initialize isolated test database
+        env:
+          NODE_ENV: test
+        run: npx tsx scripts/init-test-db.ts
       - run: npx playwright install --with-deps chromium
       - name: Run all automated tests
         run: |

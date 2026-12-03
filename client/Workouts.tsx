@@ -94,6 +94,7 @@ export default function Workouts({
   const [liftHistory, setLiftHistory] = useState<LiftHistoryPoint[]>([]);
   const [historyAvailable, setHistoryAvailable] = useState(false);
   const baseline = useRef<string | null>(null);
+  const persistedCurrentDraft = useRef(false);
   const [recoveryAvailable, setRecoveryAvailable] = useState(false);
   const requestVersion = useRef(0);
   const storageKey = accountId ? "stride-draft-v1:" + accountId : null;
@@ -111,9 +112,18 @@ export default function Workouts({
     try { setRecoveryAvailable(Boolean(sessionStorage.getItem(storageKey))); } catch {}
   }, [storageKey]);
   useEffect(() => {
-    if (!draftDirty || !draft) return;
+    if (!draftDirty || !draft) {
+      if (persistedCurrentDraft.current && storageKey) {
+        try { sessionStorage.removeItem(storageKey); } catch {}
+        persistedCurrentDraft.current = false;
+      }
+      return;
+    }
     if (storageKey) {
-      try { sessionStorage.setItem(storageKey, JSON.stringify({draft, id: activeDetail?.workout.id ?? null, weightUnit, distanceUnit})); } catch {}
+      try {
+        sessionStorage.setItem(storageKey, JSON.stringify({draft, id: activeDetail?.workout.id ?? null, weightUnit, distanceUnit}));
+        persistedCurrentDraft.current = true;
+      } catch {}
     }
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
     window.addEventListener("beforeunload", warn);
@@ -121,6 +131,7 @@ export default function Workouts({
   }, [draftDirty, draft, storageKey, activeDetail?.workout.id, weightUnit, distanceUnit]);
   const clearRecovery = () => {
     if (storageKey) { try { sessionStorage.removeItem(storageKey); } catch {} }
+    persistedCurrentDraft.current = false;
     setRecoveryAvailable(false);
   };
   const allowDiscard = () => {
@@ -157,23 +168,7 @@ export default function Workouts({
 
   const applyTemplate = (template: WorkoutTemplate) => {
     if (saving || deleting || updatingWeightUnit || updatingDistanceUnit) return;
-    const draftHasContent = Boolean(draft && (
-      draft.title.trim() ||
-      draft.notes.trim() ||
-      draft.exercises.some((exercise) =>
-        exercise.exercise_name.trim() || exercise.weight.trim() || exercise.reps.trim(),
-      ) ||
-      draft.distance.trim() ||
-      draft.pace.trim() ||
-      draft.calories.trim()
-    ));
-    if (
-      editing &&
-      draftHasContent &&
-      !window.confirm("Replace your current unsaved session with this template?")
-    ) {
-      return;
-    }
+    if (draftDirty && !window.confirm("Replace your current unsaved session with this template?")) return;
     if (recoveryAvailable && !draftDirty && !window.confirm("Replace the saved recovery draft?")) return;
     ++requestVersion.current;
     setDetailLoading(false);
@@ -298,9 +293,9 @@ export default function Workouts({
 
   const startNew = () => {
     if (!allowDiscard()) return;
+    if (recoveryAvailable && !draftDirty && !window.confirm("Replace the saved recovery draft?")) return;
     ++requestVersion.current;
     setDetailLoading(false);
-    if (recoveryAvailable && !draftDirty && !window.confirm("Replace the saved recovery draft?")) return;
     setActiveDetail(null);
     clearRecovery();
     const fresh = newDraft();
