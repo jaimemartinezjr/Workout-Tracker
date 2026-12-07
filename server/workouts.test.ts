@@ -66,7 +66,7 @@ class IsolatedTestDatabase implements WorkoutDatabase {
     throw new Error(`Unexpected test query: ${sql}`);
   }
 
-  async connect(): Promise<never> {
+  async connect(): ReturnType<WorkoutDatabase["connect"]> {
     throw new Error("This read-only isolation test must not open a transaction.");
   }
 }
@@ -239,4 +239,35 @@ test("run calories are optional while zero remains a valid value", () => {
     withZeroCalories.ok && withZeroCalories.value.runDetails?.calories,
     0,
   );
+});
+
+test("anonymous and foreign users cannot edit or delete workouts", async () => {
+  class WriteGuardDatabase extends IsolatedTestDatabase {
+    async connect(): Promise<any> {
+      return { release() {}, query: async (sql: string, values: unknown[] = []) => {
+        if (["BEGIN","ROLLBACK","COMMIT"].includes(sql)) return {rows:[],rowCount:0};
+        if (sql.includes("FOR UPDATE") || sql.includes("DELETE FROM workouts")) {
+          assert.match(sql,/user_id = \$2/);
+          assert.equal(values[1],"user-b");
+          return {rows:[],rowCount:0};
+        }
+        throw Error("Unauthorized write: " + sql);
+      }};
+    }
+  }
+  const body = JSON.stringify({title:"test",activity_type:"strength",performed_on:"2026-10-20",sets:[{exercise_name:"Bench",set_number:1,weight_kg:60,reps:5}]});
+  await withTestApp(async base => {
+    for (const method of ["PUT","DELETE"]) {
+      const opts = {method,headers:{"Content-Type":"application/json"},...(method==="PUT"?{body}:{})};
+      assert.equal((await fetch(base+"/api/workouts/"+workoutA.id,opts)).status,401);
+      assert.equal((await fetch(base+"/api/workouts/"+workoutA.id,{...opts,headers:{...opts.headers,"x-test-user-id":"user-b"}})).status,404);
+    }
+  },new WriteGuardDatabase());
+});
+test("duplicate sets and database overflow are rejected", () => {
+  const set = {exercise_name:"Bench",set_number:1,weight_kg:60,reps:5};
+  const body = {activity_type:"strength",performed_on:"2026-10-20"};
+  assert.equal(validateWorkout({...body,sets:[set,set]}).ok,false);
+  assert.equal(validateWorkout({...body,sets:[{...set,weight_kg:100000}]}).ok,false);
+  assert.equal(validateWorkout({...body,sets:[{...set,reps:2147483648}]}).ok,false);
 });

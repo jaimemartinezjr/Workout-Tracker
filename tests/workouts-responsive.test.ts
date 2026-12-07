@@ -139,7 +139,8 @@ test("run correction messages wrap below their controls at 320px", async () => {
 
     const errors = page.locator(".workout-field-error");
     await errors.first().waitFor();
-    assert.equal(await errors.count(), 3);
+    assert.equal(await errors.count(), 2, "Calories are optional; only distance and pace are required.");
+    assert.equal(await page.locator("#calories-error").count(), 0);
     await assertMessagesFitWithoutOverlappingControls(
       page,
       ".workout-field-error",

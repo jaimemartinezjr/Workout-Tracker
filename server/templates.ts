@@ -127,7 +127,7 @@ function validateTemplate(body: unknown): ValidationResult {
     const item = rawItem as Record<string, unknown>;
     if (
       !isFiniteNumber(item.planned_distance_km) ||
-      item.planned_distance_km <= 0 ||
+      item.planned_distance_km < 0.0005 ||
       item.planned_distance_km > 99999.999
     ) {
       return { ok: false, error: "Enter a planned distance greater than zero." };
