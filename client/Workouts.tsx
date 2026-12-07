@@ -48,7 +48,7 @@ type Props = {
   onDistanceUnitChange: (distanceUnit: "km" | "mi") => Promise<void>;
 };
 
-import { type WorkoutDraft, type ExerciseDraft, KG_PER_LB, KM_PER_MI, createExerciseDraft, exerciseErrorKey, newDraft, exerciseDraftsFromSets, draftFromDetail, draftFromTemplate, formatPace, draftSignature, expandIndividualSets, groupSuperset, ungroupSuperset, removeExerciseRow, supersetError } from "./workoutDraft";
+import { type WorkoutDraft, KG_PER_LB, KM_PER_MI, createExerciseDraft, exerciseErrorKey, newDraft, exerciseDraftsFromSets, draftFromDetail, draftFromTemplate, formatPace, draftSignature, expandIndividualSets, groupSuperset, ungroupSuperset, removeExerciseRow, supersetError } from "./workoutDraft";
 import { exerciseSuggestions, previousSets } from "./trainingTools";
 import TrainingPanel from "./TrainingPanel";
 import { getProgressOverview, type LiftHistoryPoint } from "./progressApi";

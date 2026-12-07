@@ -177,7 +177,9 @@ export function groupSuperset(exercises: ExerciseDraft[], ids: string[]): Exerci
   const selected = exercises.filter(e => ids.includes(e.id) && e.superset_group == null);
   const names = new Set(selected.map(e => e.exercise_name.trim().toLowerCase()));
   if (selected.length !== ids.length || selected.length < 2 || selected.length > 3 || names.has("") || names.size !== selected.length) return exercises;
-  const group = Math.max(0, ...exercises.map(e => e.superset_group ?? 0)) + 1;
+  const used = new Set(exercises.map(e => e.superset_group));
+  let group = 1;
+  while (used.has(group)) group += 1;
   return exercises.map(e => ids.includes(e.id) ? {...e, superset_group:group} : e);
 }
 
