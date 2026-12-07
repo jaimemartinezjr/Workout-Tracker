@@ -258,3 +258,29 @@ test("unsaved workout survives refresh and requires confirmation before discard"
     assert.equal(await page.evaluate(()=>sessionStorage.getItem("stride-draft-v1:browser-test-account")),null);
   }finally{await page.close();}
 });
+
+test("bottom add exercise focuses the new row and superset saves and reopens on mobile",async()=>{
+  const page=await browser.newPage({viewport:{width:390,height:844}});
+  try {
+    const {writes}=await setup(page);
+    await page.getByRole("button",{name:"Add exercise at bottom",exact:true}).click();
+    assert.equal(await page.locator(".exercise-name input").count(),4);
+    await page.waitForFunction(()=>document.activeElement===document.querySelectorAll(".exercise-name input")[3]);
+    await page.locator(".exercise-name input").nth(3).fill("Curl");
+    await page.getByLabel("Reps per set for exercise 4").fill("10");
+    await page.getByLabel("Weight in kg for exercise 4").fill("15");
+    await page.getByRole("checkbox",{name:"Select exercise 1 for superset",exact:true}).check();
+    await page.getByRole("checkbox",{name:"Select exercise 3 for superset",exact:true}).check();
+    await page.getByRole("button",{name:"Group superset (2/3)",exact:true}).click();
+    assert.equal(await page.locator(".exercise-row .superset-tag").count(),2);
+    await page.getByRole("button",{name:"Save session",exact:true}).click();
+    await page.getByRole("button",{name:"Edit session",exact:true}).waitFor();
+    assert.equal(writes[0].sets?.filter(s=>s.superset_group===1).length,6);
+    assert.equal(await page.locator(".detail-superset-tag").count(),2);
+    await page.getByRole("button",{name:"Edit session",exact:true}).click();
+    assert.equal(await page.locator(".exercise-row .superset-tag").count(),2);
+    await page.getByRole("button",{name:"Ungroup superset 1 from exercise 1",exact:true}).click();
+    assert.equal(await page.locator(".exercise-row .superset-tag").count(),0);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
+  } finally { await page.close(); }
+});

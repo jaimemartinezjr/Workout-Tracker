@@ -271,3 +271,15 @@ test("duplicate sets and database overflow are rejected", () => {
   assert.equal(validateWorkout({...body,sets:[{...set,weight_kg:100000}]}).ok,false);
   assert.equal(validateWorkout({...body,sets:[{...set,reps:2147483648}]}).ok,false);
 });
+
+test("superset validation permits two or three distinct exercises and rejects malformed groups",()=>{
+  const body={title:"Supersets",activity_type:"strength",performed_on:"2026-10-20"};
+  const sets=["Bench","Row","Curl","Squat"].map((exercise_name,i)=>({exercise_name,set_number:i+1,weight_kg:40,reps:8,superset_group:1}));
+  for(const n of [2,3]) {
+    const result=validateWorkout({...body,sets:sets.slice(0,n)});
+    assert.ok(result.ok);
+    assert.equal(result.value.sets?.[0].superset_group,1);
+  }
+  for(const bad of [sets.slice(0,1),sets,[sets[0],{...sets[1],exercise_name:"bench"}],[sets[0],{...sets[1],superset_group:-1}],[sets[0],{...sets[1],superset_group:"1"}]]) assert.equal(validateWorkout({...body,sets:bad}).ok,false);
+  assert.equal(validateWorkout({...body,sets:[{...sets[0],superset_group:null}]}).ok,true);
+});

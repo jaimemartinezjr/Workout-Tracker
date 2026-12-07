@@ -8,6 +8,7 @@ export type ExerciseDraft = {
   weight: string;
   set_count: string;
   reps: string;
+  superset_group?: number | null;
 };
 
 export type WorkoutDraft = {
@@ -65,7 +66,8 @@ export function exerciseDraftsFromSets(sets: LiftingSet[], weightUnit: "kg" | "l
       previous &&
       previous.exercise_name === set.exercise_name &&
       previous.weight === weight &&
-      previous.reps === reps
+      previous.reps === reps &&
+      (previous.superset_group ?? null) === (set.superset_group ?? null)
     ) {
       previous.set_count = String(Number(previous.set_count) + 1);
     } else {
@@ -74,6 +76,7 @@ export function exerciseDraftsFromSets(sets: LiftingSet[], weightUnit: "kg" | "l
         weight,
         set_count: "1",
         reps,
+        ...(set.superset_group != null ? {superset_group: set.superset_group} : {}),
       }));
     }
   }
@@ -153,5 +156,43 @@ export function draftSignature(draft: WorkoutDraft) {
 export function expandIndividualSets(draft: WorkoutDraft): WorkoutDraft {
   if(draft.exercises.some(e=>!Number.isInteger(Number(e.set_count))||Number(e.set_count)<1||Number(e.set_count)>100)) return draft;
   if(draft.exercises.reduce((n,e)=>n+Number(e.set_count),0)>1000) return draft;
-  return {...draft,exercises:draft.exercises.flatMap(e=>Array.from({length:Number(e.set_count)},()=>createExerciseDraft({exercise_name:e.exercise_name,weight:e.weight,reps:e.reps,set_count:"1"})))};
+  return {...draft,exercises:draft.exercises.flatMap(e=>Array.from({length:Number(e.set_count)},()=>createExerciseDraft({exercise_name:e.exercise_name,weight:e.weight,reps:e.reps,set_count:"1",...(e.superset_group != null ? {superset_group:e.superset_group} : {})})))};
+}
+
+export function supersetError(exercises: ExerciseDraft[]): string | null {
+  const groups = new Map<number, Set<string>>();
+  for (const row of exercises) {
+    if (row.superset_group == null) continue;
+    const names = groups.get(row.superset_group) ?? new Set<string>();
+    names.add(row.exercise_name.trim().toLowerCase());
+    groups.set(row.superset_group, names);
+  }
+  for (const names of groups.values()) {
+    if (names.has("") || names.size < 2 || names.size > 3) return "Each superset must contain two or three distinct exercises. Ungroup or correct the exercise names.";
+  }
+  return null;
+}
+
+export function groupSuperset(exercises: ExerciseDraft[], ids: string[]): ExerciseDraft[] {
+  const selected = exercises.filter(e => ids.includes(e.id) && e.superset_group == null);
+  const names = new Set(selected.map(e => e.exercise_name.trim().toLowerCase()));
+  if (selected.length !== ids.length || selected.length < 2 || selected.length > 3 || names.has("") || names.size !== selected.length) return exercises;
+  const group = Math.max(0, ...exercises.map(e => e.superset_group ?? 0)) + 1;
+  return exercises.map(e => ids.includes(e.id) ? {...e, superset_group:group} : e);
+}
+
+export function ungroupSuperset(exercises: ExerciseDraft[], group: number): ExerciseDraft[] {
+  return exercises.map(e => {
+    if (e.superset_group !== group) return e;
+    const {superset_group: _group, ...rest} = e;
+    return rest;
+  });
+}
+
+export function removeExerciseRow(exercises: ExerciseDraft[], id: string): ExerciseDraft[] {
+  const group = exercises.find(e => e.id === id)?.superset_group;
+  const remaining = exercises.filter(e => e.id !== id);
+  if (group == null) return remaining;
+  const names = new Set(remaining.filter(e => e.superset_group === group).map(e => e.exercise_name.trim().toLowerCase()));
+  return names.size < 2 ? ungroupSuperset(remaining, group) : remaining;
 }

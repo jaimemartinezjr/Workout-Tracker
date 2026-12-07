@@ -12,6 +12,11 @@ export async function initializeDatabase() {
     await pool.query("SELECT 1 FROM public.users LIMIT 0");
     await pool.query("SELECT 1 FROM public.workouts LIMIT 0");
     await pool.query("SELECT 1 FROM public.lifting_sets LIMIT 0");
+    try {
+      await pool.query("SELECT superset_group FROM public.lifting_sets LIMIT 0");
+    } catch {
+      throw new Error("Production database is missing superset support. Review and apply the additive development schema before publishing.");
+    }
     await pool.query("SELECT 1 FROM public.run_details LIMIT 0");
     await pool.query("SELECT 1 FROM public.goals LIMIT 0");
     try {
@@ -94,4 +99,5 @@ export async function initializeDatabase() {
     "utf8",
   );
   await pool.query(optionalRunCaloriesSchema);
+  await pool.query(await readFile(new URL("./migrations/008_superset_groups.sql", import.meta.url), "utf8"));
 }
