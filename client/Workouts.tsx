@@ -48,7 +48,7 @@ type Props = {
   onDistanceUnitChange: (distanceUnit: "km" | "mi") => Promise<void>;
 };
 
-import { type WorkoutDraft, type ExerciseDraft, KG_PER_LB, KM_PER_MI, createExerciseDraft, exerciseErrorKey, newDraft, exerciseDraftsFromSets, draftFromDetail, draftFromTemplate, formatPace, draftSignature, expandIndividualSets } from "./workoutDraft";
+import { type WorkoutDraft, KG_PER_LB, KM_PER_MI, createExerciseDraft, exerciseErrorKey, newDraft, exerciseDraftsFromSets, draftFromDetail, draftFromTemplate, formatPace, draftSignature, expandIndividualSets, groupSuperset, ungroupSuperset, removeExerciseRow, supersetError } from "./workoutDraft";
 import { exerciseSuggestions, previousSets } from "./trainingTools";
 import TrainingPanel from "./TrainingPanel";
 import { getProgressOverview, type LiftHistoryPoint } from "./progressApi";
@@ -91,6 +91,8 @@ export default function Workouts({
   const [progressRefreshKey, setProgressRefreshKey] = useState(0);
   const [templateSourceWorkout, setTemplateSourceWorkout] = useState<WorkoutDetail | null>(null);
   const [exerciseOrderMessage, setExerciseOrderMessage] = useState("");
+  const [supersetSelection, setSupersetSelection] = useState<string[]>([]);
+  const selectedSupersetIds = supersetSelection.filter(id => draft?.exercises.some(e => e.id === id && e.superset_group == null));
   const [liftHistory, setLiftHistory] = useState<LiftHistoryPoint[]>([]);
   const [historyAvailable, setHistoryAvailable] = useState(false);
   const baseline = useRef<string | null>(null);
@@ -334,7 +336,7 @@ export default function Workouts({
     setFormMessage("");
   };
 
-  const updateExercise = (index: number, key: keyof Omit<ExerciseDraft, "id">, value: string) => {
+  const updateExercise = (index: number, key: "exercise_name" | "weight" | "set_count" | "reps", value: string) => {
     setDraft((current) => current
       ? { ...current, exercises: current.exercises.map((exercise, exerciseIndex) => exerciseIndex === index ? { ...exercise, [key]: value } : exercise) }
       : current);
@@ -350,9 +352,23 @@ export default function Workouts({
   };
 
   const addExercise = () => {
-    setDraft((current) => current
-      ? { ...current, exercises: [...current.exercises, createExerciseDraft({ exercise_name: "", weight: "", set_count: "3", reps: "" })] }
-      : current);
+    const exercise = createExerciseDraft({ exercise_name: "", weight: "", set_count: "3", reps: "" });
+    setDraft((current) => current ? {...current, exercises:[...current.exercises, exercise]} : current);
+    window.requestAnimationFrame(() => {
+      document.getElementById("exercise-" + exercise.id)?.focus();
+    });
+  };
+
+  const createSuperset = () => {
+    if (!draft) return;
+    const exercises = groupSuperset(draft.exercises, selectedSupersetIds);
+    if (exercises === draft.exercises) {
+      setFormError("Select two or three different named exercises to form a superset.");
+      return;
+    }
+    setDraft({...draft, exercises});
+    setSupersetSelection([]);
+    setFormError("");
   };
 
   const reorderExercise = (fromId: string, toId: string, placement?: "before" | "after") => {
@@ -376,7 +392,7 @@ export default function Workouts({
   const removeExercise = (index: number) => {
     const removedExerciseId = draft?.exercises[index]?.id;
     setDraft((current) => current
-      ? { ...current, exercises: current.exercises.filter((_, exerciseIndex) => exerciseIndex !== index) }
+      ? { ...current, exercises: removeExerciseRow(current.exercises, removedExerciseId ?? "") }
       : current);
     if (removedExerciseId) {
       const remainingErrors = Object.fromEntries(
@@ -459,6 +475,8 @@ export default function Workouts({
         setFormError("Add at least one exercise to this strength session.");
         return null;
       }
+      const groupError = supersetError(draft.exercises);
+      if (groupError) { setFormError(groupError); return null; }
       const sets: LiftingSet[] = [];
       for (let index = 0; index < draft.exercises.length; index += 1) {
         const exercise = draft.exercises[index];
@@ -491,6 +509,7 @@ export default function Workouts({
             set_number: sets.length + 1,
             weight_kg: Number((weight * (weightUnit === "lb" ? KG_PER_LB : 1)).toFixed(5)),
             reps,
+            ...(exercise.superset_group != null ? {superset_group: exercise.superset_group} : {}),
           });
         }
       }
@@ -974,9 +993,27 @@ export default function Workouts({
                           {fieldErrors[exerciseErrorKey("weight", exercise.id)] && <span className="exercise-field-error" id={`weight-${exercise.id}-error`}>{fieldErrors[exerciseErrorKey("weight", exercise.id)]}</span>}
                         </label>
                         <button className="set-remove" type="button" onClick={() => removeExercise(index)} aria-label={`Remove exercise ${index + 1}`} disabled={draft.exercises.length === 1}>×</button>
+                        <div className="exercise-superset-control">
+                          {exercise.superset_group != null ? <>
+                            <span className="superset-tag">Superset {exercise.superset_group}</span>
+                            <button type="button" className="workouts-text-button" onClick={() => setDraft(current => current ? {...current, exercises: ungroupSuperset(current.exercises, exercise.superset_group!)} : current)} aria-label={`Ungroup superset ${exercise.superset_group} from exercise ${index + 1}`}>Ungroup</button>
+                          </> : <label>
+                            <input type="checkbox" checked={selectedSupersetIds.includes(exercise.id)}
+                              disabled={saving || (!selectedSupersetIds.includes(exercise.id) && selectedSupersetIds.length >= 3)}
+                              aria-label={`Select exercise ${index + 1} for superset`}
+                              onChange={event => setSupersetSelection(event.target.checked ? [...selectedSupersetIds, exercise.id] : selectedSupersetIds.filter(id => id !== exercise.id))}/>
+                            Superset
+                          </label>}
+                        </div>
                       </div>
                     ))}
                   </div>
+                  <div className="exercise-bottom-actions">
+                    <button type="button" className="workouts-button workouts-button-quiet" aria-label="Add exercise at bottom" onClick={addExercise}>+ Add exercise</button>
+                    <button type="button" className="workouts-button workouts-button-quiet" disabled={saving || selectedSupersetIds.length < 2} onClick={createSuperset}>Group superset ({selectedSupersetIds.length}/3)</button>
+                    {selectedSupersetIds.length > 0 && <button type="button" className="workouts-text-button" onClick={() => setSupersetSelection([])}>Clear selection</button>}
+                  </div>
+                  <p className="workout-hint">Check two or three exercises, then choose Group superset. Each exercise keeps its own sets, reps and load.</p>
                   <button type="button" className="workouts-text-button" onClick={() => {
                     const next = expandIndividualSets(draft);
                     if (next === draft) { setFormError("Correct set counts before expanding individual sets."); return; }
@@ -1084,7 +1121,7 @@ export default function Workouts({
                       {exerciseDraftsFromSets(activeDetail.sets, weightUnit).map((exercise, index) => (
                         <div className="detail-set" key={`${exercise.exercise_name}-${index}`}>
                           <span className="detail-set-index">{String(index + 1).padStart(2, "0")}</span>
-                          <strong>{exercise.exercise_name}</strong>
+                          <strong>{exercise.exercise_name}{exercise.superset_group != null && <small className="superset-tag detail-superset-tag">Superset {exercise.superset_group}</small>}</strong>
                           <span>{exercise.set_count} sets × {exercise.reps} reps</span>
                           <span>{Number(Number(exercise.weight).toFixed(2))} <i>{weightUnit}</i></span>
                         </div>

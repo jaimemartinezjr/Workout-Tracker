@@ -271,3 +271,46 @@ test("duplicate sets and database overflow are rejected", () => {
   assert.equal(validateWorkout({...body,sets:[{...set,weight_kg:100000}]}).ok,false);
   assert.equal(validateWorkout({...body,sets:[{...set,reps:2147483648}]}).ok,false);
 });
+
+test("superset validation permits two or three distinct exercises and rejects malformed groups",()=>{
+  const body={title:"Supersets",activity_type:"strength",performed_on:"2026-10-20"};
+  const sets=["Bench","Row","Curl","Squat"].map((exercise_name,i)=>({exercise_name,set_number:i+1,weight_kg:40,reps:8,superset_group:1}));
+  for(const n of [2,3]) {
+    const result=validateWorkout({...body,sets:sets.slice(0,n)});
+    assert.ok(result.ok);
+    assert.equal(result.value.sets?.[0].superset_group,1);
+  }
+  for(const bad of [sets.slice(0,1),sets,[sets[0],{...sets[1],exercise_name:"bench"}],[sets[0],{...sets[1],superset_group:-1}],[sets[0],{...sets[1],superset_group:"1"}]]) assert.equal(validateWorkout({...body,sets:bad}).ok,false);
+  assert.equal(validateWorkout({...body,sets:[{...sets[0],superset_group:null}]}).ok,true);
+});
+
+test("superset groups round-trip through the real workout API without changing ordinary sets", {
+  skip: process.env.DATABASE_URL !== "postgresql://workout_test:workout_test@localhost:5432/workout_test" || process.env.NODE_ENV === "production"
+}, async () => {
+  const {Pool}=await import("pg");
+  const {randomUUID}=await import("node:crypto");
+  const db=new Pool({connectionString:process.env.DATABASE_URL});
+  const user="superset-test-"+randomUUID();
+  try {
+    await db.query("INSERT INTO public.users (id,email) VALUES ($1,$2)",[user,user+"@example.invalid"]);
+    await withTestApp(async base=>{
+      const headers={"Content-Type":"application/json","x-test-user-id":user};
+      const sets=["Bench","Row","Squat"].map((exercise_name,i)=>({exercise_name,set_number:i+1,weight_kg:40,reps:8,superset_group:i<2?1:null}));
+      const body={title:"Supersets",activity_type:"strength",performed_on:"2026-10-20",sets};
+      const created=await fetch(base+"/api/workouts",{method:"POST",headers,body:JSON.stringify(body)});
+      assert.equal(created.status,201);
+      const detail=await created.json();
+      assert.deepEqual(detail.sets.map((s:{superset_group:number|null})=>s.superset_group),[1,1,null]);
+      const url=base+"/api/workouts/"+detail.workout.id;
+      const read=await fetch(url,{headers});
+      assert.deepEqual((await read.json()).sets.map((s:{superset_group:number|null})=>s.superset_group),[1,1,null]);
+      const foreign=await fetch(url,{headers:{...headers,"x-test-user-id":"other-account"}});
+      assert.equal(foreign.status,404);
+      const updated=await fetch(url,{method:"PUT",headers,body:JSON.stringify({...body,sets:sets.map(s=>({...s,superset_group:null}))})});
+      assert.equal(updated.status,200);
+      assert.deepEqual((await updated.json()).sets.map((s:{superset_group:number|null})=>s.superset_group),[null,null,null]);
+    },db);
+  } finally {
+    try {await db.query("DELETE FROM public.users WHERE id=$1",[user]);} finally {await db.end();}
+  }
+});

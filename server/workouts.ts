@@ -24,6 +24,7 @@ type LiftingSetInput = {
   set_number: number;
   weight_kg: number;
   reps: number;
+  superset_group: number | null;
 };
 
 type RunDetailsInput = {
@@ -132,6 +133,8 @@ export function validateWorkout(body: unknown): ValidationResult {
         };
       }
 
+      const group = set.superset_group ?? null;
+      if (group !== null && (typeof group !== "number" || !Number.isInteger(group) || group < 1 || group > 2147483647)) return {ok:false,error:"Invalid superset group."};
       const key = JSON.stringify([exerciseName, set.set_number]);
       if (seen.has(key)) return {ok:false,error:"Duplicate exercise set numbers are not allowed."};
       seen.add(key);
@@ -140,9 +143,20 @@ export function validateWorkout(body: unknown): ValidationResult {
         set_number: Number(set.set_number),
         weight_kg: set.weight_kg,
         reps: Number(set.reps),
+        superset_group: group,
       });
     }
 
+    const groups = new Map<number, Set<string>>();
+    for (const set of sets) {
+      if (set.superset_group === null) continue;
+      const names = groups.get(set.superset_group) ?? new Set<string>();
+      names.add(set.exercise_name.toLowerCase());
+      groups.set(set.superset_group,names);
+    }
+    if ([...groups.values()].some(names => names.size < 2 || names.size > 3)) {
+      return {ok:false,error:"Each superset must contain two or three distinct exercises."};
+    }
     return {
       ok: true,
       value: {
@@ -227,8 +241,8 @@ async function insertChildren(
     for (const set of workout.sets ?? []) {
       await client.query(
         `INSERT INTO lifting_sets
-          (id, workout_id, exercise_name, set_number, weight_kg, reps)
-         SELECT $1, w.id, $3, $4, $5, $6
+          (id, workout_id, exercise_name, set_number, weight_kg, reps, superset_group)
+         SELECT $1, w.id, $3, $4, $5, $6, $8
          FROM workouts w
          WHERE w.id = $2 AND w.user_id = $7 AND w.activity_type = 'strength'`,
         [
@@ -239,6 +253,7 @@ async function insertChildren(
           set.weight_kg,
           set.reps,
           userId,
+          set.superset_group,
         ],
       );
     }
@@ -283,7 +298,7 @@ async function loadWorkoutDetail(
 
   if (workout.activity_type === "strength") {
     const setsResult = await database.query(
-      `SELECT ls.id, ls.exercise_name, ls.set_number, ls.weight_kg, ls.reps
+      `SELECT ls.id, ls.exercise_name, ls.set_number, ls.weight_kg, ls.reps, ls.superset_group
        FROM lifting_sets ls
        JOIN workouts w ON w.id = ls.workout_id
        WHERE ls.workout_id = $1 AND w.user_id = $2

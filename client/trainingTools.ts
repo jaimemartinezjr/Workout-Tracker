@@ -41,11 +41,11 @@ export function csvCell(value:unknown) {
   return '"'+str.replace(/"/g,'""')+'"';
 }
 export function workoutCsv(details:WorkoutDetail[]) {
-  const rows:unknown[][]=[["workout_id","date","title","activity","notes","exercise","set","weight_kg","reps","distance_km","pace_seconds_per_km","calories"]];
+  const rows:unknown[][]=[["workout_id","date","title","activity","notes","exercise","set","weight_kg","reps","distance_km","pace_seconds_per_km","calories","superset_group"]];
   for(const d of details) {
     const w=d.workout, common=[w.id,w.performed_on.slice(0,10),w.title,w.activity_type,w.notes];
-    if(d.sets.length) for(const s of d.sets) rows.push([...common,s.exercise_name,s.set_number,Number(s.weight_kg),s.reps,"","",""]);
-    else rows.push([...common,"","","","",d.runDetails?.distance_km??"",d.runDetails?.pace_seconds_per_km??"",d.runDetails?.calories??""]);
+    if(d.sets.length) for(const s of d.sets) rows.push([...common,s.exercise_name,s.set_number,Number(s.weight_kg),s.reps,"","","",s.superset_group??""]);
+    else rows.push([...common,"","","","",d.runDetails?.distance_km??"",d.runDetails?.pace_seconds_per_km??"",d.runDetails?.calories??"",""]);
   }
   return rows.map(row=>row.map(csvCell).join(",")).join("\r\n");
 }

@@ -527,3 +527,13 @@
 @media (prefers-reduced-motion: reduce) {
   .workouts, .workouts *, .workouts *::before, .workouts *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+/* Optional workout-local superset grouping and quick-add footer. */
+.exercise-superset-control { grid-column: 1 / -1; display:flex; align-items:center; gap:10px; padding: 0 0 8px; font-size: 12px; color: #b8c6b8; }
+.exercise-superset-control label { display:inline-flex; align-items:center; gap:7px; cursor:pointer; min-height:28px; }
+.exercise-row .exercise-superset-control input[type="checkbox"] { width:18px; height:18px; min-width:18px; padding:0; accent-color:#b9f16c; }
+.superset-tag { display:inline-block; color:#b9f16c; border:1px solid #536b42; border-radius:4px; padding:3px 6px; font-size:11px; }
+.detail-superset-tag { display:block; width:fit-content; margin-top:4px; }
+.exercise-bottom-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:12px; }
+.exercise-bottom-actions button { min-height:40px; }
+.exercise-bottom-actions button:disabled { opacity:.45; cursor:default; }

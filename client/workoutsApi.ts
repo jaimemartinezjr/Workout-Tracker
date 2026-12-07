@@ -22,6 +22,7 @@ export type LiftingSet = {
   set_number: number;
   weight_kg: number;
   reps: number;
+  superset_group?: number | null;
 };
 
 export type RunDetails = {
