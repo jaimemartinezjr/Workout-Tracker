@@ -16,6 +16,7 @@ export default function TrainingPanel({accountId,workouts,getToken,liftHistory,h
   const [loaded,setLoaded]=useState(false);
   const [aiAvailable,setAiAvailable]=useState(false);
   const [aiBusy,setAiBusy]=useState(false);
+  const [coachRefresh,setCoachRefresh]=useState(0);
   const [proposal,setProposal]=useState<{week:string;days:string[]}|null>(null);
   useEffect(()=>{
     let current=true;
@@ -54,7 +55,7 @@ export default function TrainingPanel({accountId,workouts,getToken,liftHistory,h
       const result=await response.json() as {days?:string[];error?:string};
       if(!response.ok||!Array.isArray(result.days)||result.days.length!==7||!result.days.every(d=>typeof d==="string"))throw Error(result.error??"AI planning failed.");
       setProposal({week,days:result.days});
-    }catch(e){setError(e instanceof Error?e.message:"AI planning failed.");}finally{setAiBusy(false);}
+    }catch(e){setError(e instanceof Error?e.message:"AI planning failed.");}finally{setAiBusy(false);setCoachRefresh(k=>k+1);}
   };
   const applyProposal=()=>{
     if(!proposal||proposal.week!==week)return;
@@ -65,7 +66,7 @@ export default function TrainingPanel({accountId,workouts,getToken,liftHistory,h
   return <section className="training-panel" aria-label="Training tools">
     <header><div><span className="workouts-overline">TRAINING TOOLS</span><h2>Plan &amp; measure</h2></div><button type="button" className="workouts-button workouts-button-quiet" disabled={busy||!listAvailable} onClick={()=>void exportData()}>{busy?"Exporting…":"Export workout CSV"}</button></header>
     {error&&<p role="alert">{error}</p>}
-    <CoachPanel getToken={getToken}/>
+    <CoachPanel getToken={getToken} refreshKey={coachRefresh}/>
     <details><summary>Weekly analytics and personal records</summary>
       {(!historyAvailable||!listAvailable)&&<p role="status">Some history is still loading or unavailable; totals may be incomplete.</p>}
       <div className="training-stats"><span>Sets <strong>{analytics.sets}</strong></span><span>Lift volume <strong>{Math.round(analytics.volume*factor).toLocaleString()} {weightUnit}</strong></span><span>Run distance <strong>{mileage.toFixed(2)} {distanceUnit}</strong></span></div>
@@ -76,7 +77,7 @@ export default function TrainingPanel({accountId,workouts,getToken,liftHistory,h
       <div className="training-week"><button type="button" onClick={()=>setWeek(shiftWeek(week,-1))}>Previous week</button><strong>{week} – {end}</strong><button type="button" onClick={()=>setWeek(shiftWeek(week,1))}>Next week</button></div>
       <div className="training-days">{days.map(d=><label key={d}><strong>{d}</strong><textarea rows={2} maxLength={2000} value={plans[d]??""} onChange={e=>savePlans({...plans,[d]:e.target.value})} placeholder="Plan a session"/><small>{workouts.filter(w=>w.performed_on.slice(0,10)===d).map(w=>w.title).join(" · ")||"No logged sessions"}</small></label>)}</div>
       <p>Plans are stored on this browser only; completed sessions use your existing account history.</p>
-      <div className="training-planner"><h3>Training plan assistant</h3><label>Goal <select value={goal} onChange={e=>setGoal(e.target.value as typeof goal)}><option value="balanced">Balanced</option><option value="strength">Strength</option><option value="running">Running</option></select></label><label>Readiness <select value={readiness} onChange={e=>setReadiness(e.target.value as typeof readiness)}><option value="normal">Normal</option><option value="low">Reduced workload</option></select></label><button type="button" className="workouts-button workouts-button-primary" disabled={!loaded||!historyAvailable||!listAvailable} onClick={generate}>Suggest week</button><button type="button" className="workouts-button workouts-button-quiet" disabled={!aiAvailable||aiBusy||!historyAvailable||!listAvailable} onClick={()=>void requestAI()}>{aiBusy?"Generating…":"Generate with AI"}</button><p>Uses recent logged lifts and runs. Review all suggestions, keep effort comfortable when recovery is limited, and stop if an exercise causes pain. {aiAvailable?"AI proposals are optional and must be reviewed before applying.":"AI requires server configuration; rule-based suggestions work without an API key."}</p></div>
+      <div className="training-planner"><h3>Training plan assistant</h3><label>Goal <select value={goal} onChange={e=>setGoal(e.target.value as typeof goal)}><option value="balanced">Balanced</option><option value="strength">Strength</option><option value="running">Running</option></select></label><label>Readiness <select value={readiness} onChange={e=>setReadiness(e.target.value as typeof readiness)}><option value="normal">Normal</option><option value="low">Reduced workload</option></select></label><button type="button" className="workouts-button workouts-button-primary" disabled={!loaded||!historyAvailable||!listAvailable} onClick={generate}>Suggest week</button><button type="button" className="workouts-button workouts-button-quiet" disabled={!aiAvailable||aiBusy||!historyAvailable||!listAvailable} onClick={()=>void requestAI()}>{aiBusy?"Generating…":"Generate with AI"}</button><p>Uses recent logged lifts and runs. Review all suggestions, keep effort comfortable when recovery is limited, and stop if an exercise causes pain. {aiAvailable?"AI proposals are optional and must be reviewed before applying.":"AI requires an enabled coach membership; rule-based suggestions work without an API key."}</p></div>
       {proposal&&<section aria-label="AI plan preview"><h3>Review AI proposal for {proposal.week}</h3><p>AI can make mistakes. Compare each day with your recent training and reduce or skip work if needed.</p>{calendarDays(proposal.week).map((d,i)=><label key={d} className="training-proposal-day"><strong>{d}</strong><textarea maxLength={1200} rows={3} value={proposal.days[i]} onChange={e=>setProposal({...proposal,days:proposal.days.map((p,j)=>i===j?e.target.value:p)})}/></label>)}<button type="button" disabled={week!==proposal.week} className="workouts-button workouts-button-primary" onClick={applyProposal}>Apply reviewed plan</button> <button type="button" className="workouts-button workouts-button-quiet" onClick={()=>setProposal(null)}>Discard proposal</button></section>}
     </details>
   </section>;

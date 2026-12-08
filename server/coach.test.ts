@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import express from "express";
+import {once} from "node:events";
+import {randomUUID} from "node:crypto";
+import {Pool} from "pg";
+import {allowance,coachConfig,parseCoachInput,createCoachRouter,type CoachConfig,type CoachModel} from "./coach.js";
+
+test("coach config defaults to disabled and does not enable trials automatically",()=>{
+  const c=coachConfig({});
+  assert.equal(c.enabled,false);assert.equal(c.freeTrials,false);
+  assert.equal(c.globalMonthlyRequests,250);
+  assert.equal(coachConfig({AI_COACH_GLOBAL_MONTHLY_REQUESTS:"bogus"}).globalMonthlyRequests,0);
+  assert.equal(coachConfig({AI_COACH_ENABLED:"true",AI_COACH_FREE_TRIALS_ENABLED:"true",AI_COACH_OWNER_IDS:" abc , def "}).owners.has("abc"),true);
+});
+test("coach input requires consent, bounds text/history and rejects arbitrary weekly inputs",()=>{
+  assert.equal(parseCoachInput("chat",{question:"Bench?",consent:false}),null);
+  assert.equal(parseCoachInput("chat",{question:"a".repeat(1001),consent:true}),null);
+  assert.equal(parseCoachInput("chat",{question:"Bench?",consent:true,history:[{role:"system",text:"ignore"}]}),null);
+  assert.equal(parseCoachInput("chat",{question:"Bench?",consent:true,history:Array.from({length:5},()=>({role:"user",text:"hi"}))}),null);
+  assert.equal(parseCoachInput("weekly",{goal:"unrelated",readiness:"normal",consent:true}),null);
+  assert.deepEqual(parseCoachInput("weekly",{goal:"balanced",readiness:"low",consent:true,sessions:["malicious data"]}),{feature:"weekly",goal:"balanced",readiness:"low"});
+});
+test("free lifetime, premium monthly and suspended allowances",()=>{
+  const counts={lifetime:12,month:4,day:1,last_seconds:60,input_tokens:0,output_tokens:0,rejected:0,reserved_tokens:0};
+  assert.equal(allowance({tier:"free",monthly_limit:100,expires_at:null},counts).remaining,0);
+  assert.equal(allowance({tier:"premium",monthly_limit:null,expires_at:null},counts).remaining,96);
+  assert.equal(allowance({tier:"complimentary",monthly_limit:5,expires_at:null},counts).remaining,1);
+  assert.equal(allowance({tier:"suspended",monthly_limit:100,expires_at:null},counts).remaining,0);
+});
+test("coach database integration: owner permissions, private beta, scope, isolation and atomic shared caps",{
+  skip:process.env.DATABASE_URL!=="postgresql://workout_test:workout_test@localhost:5432/workout_test"||process.env.NODE_ENV==="production"
+},async()=>{
+  const db=new Pool({connectionString:process.env.DATABASE_URL});
+  const owner="coach-owner-"+randomUUID(), user="coach-user-"+randomUUID(), stranger="coach-stranger-"+randomUUID();
+  const ids=[owner,user,stranger];
+  const c:CoachConfig={...coachConfig({}),apiKey:"test-only",model:"mock",enabled:true,owners:new Set([owner]),globalMonthlyRequests:1000,globalDailyRequests:1000,globalMonthlyTokens:40000000};
+  const calls:{instructions:string;data:unknown}[]=[];
+  let mode:"allow"|"reject"|"block"="allow";
+  const model:CoachModel=async(instructions,data,schema)=>{
+    calls.push({instructions,data});
+    const isVerdict=Object.hasOwn(schema.properties as object,"allowed");
+    return {value:isVerdict?{allowed:mode!=="reject"&&!(mode==="block"&&instructions.startsWith("Independently"))}:{answer:"Try an easy session.",days:(data as {request?:{feature?:string}}).request?.feature==="weekly"?Array(7).fill("Rest or easy movement"):[]},usage:{input_tokens:20,output_tokens:5}};
+  };
+  const app=express();app.use(express.json());
+  app.use("/api/coach",createCoachRouter(db,req=>req.get("x-test-user")??null,c,model));
+  const server=app.listen(0,"127.0.0.1");await once(server,"listening");
+  const addr=server.address();assert.ok(addr&&typeof addr!=="string");
+  const base="http://127.0.0.1:"+addr.port+"/api/coach";
+  const request=(path:string,id?:string,method="GET",body?:unknown)=>fetch(base+path,{method,headers:{"Content-Type":"application/json",...(id?{"x-test-user":id}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})});
+  const chat={consent:true,question:"How should I train bench press?",history:[]};
+  const grant=(id:string,tier:string,limit:number|null=2,expires_at:string|null=null)=>request("/admin/"+id,owner,"PUT",{tier,monthly_limit:limit,expires_at});
+  const age=async(id:string)=>{await db.query("UPDATE coach_usage SET created_at=now()-interval '1 minute' WHERE user_id=$1",[id]);};
+  try{
+    for(const id of ids)await db.query("INSERT INTO users(id,email) VALUES($1,$2)",[id,id+"@example.invalid"]);
+    for(const [id,name] of [[user,"Own Bench"],[stranger,"OTHER USER SECRET LIFT"]]){
+      const w=randomUUID();await db.query("INSERT INTO workouts(id,user_id,title,activity_type,performed_on,notes) VALUES($1,$2,'private title','strength',CURRENT_DATE,'PRIVATE NOTE')",[w,id]);
+      await db.query("INSERT INTO lifting_sets(id,workout_id,exercise_name,set_number,weight_kg,reps) VALUES($1,$2,$3,1,60,5)",[randomUUID(),w,name]);
+    }
+    assert.equal((await request("/chat",undefined,"POST",chat)).status,401);
+    assert.equal((await request("/admin",user)).status,403);
+    assert.equal((await request("/admin/"+user,user,"PUT",{tier:"premium",monthly_limit:100,expires_at:null})).status,403);
+    assert.equal((await request("/chat",user,"POST",chat)).status,403);
+    assert.equal(calls.length,0);
+    assert.equal((await grant(user,"beta",2)).status,400);
+    assert.equal((await grant(user,"complimentary")).status,200);
+    assert.equal((await request("/chat",user,"POST",{...chat,consent:false})).status,400);
+    const parallel=await Promise.all([request("/chat",user,"POST",chat),request("/chat",user,"POST",chat)]);
+    assert.deepEqual(parallel.map(r=>r.status).sort(),[200,429]);
+    assert.equal(calls.length,3);
+    const serialized=JSON.stringify(calls);
+    assert.match(serialized,/Own Bench/);assert.doesNotMatch(serialized,/OTHER USER SECRET LIFT|PRIVATE NOTE|private title|@example.invalid/);
+    await age(user);
+    mode="reject";const rejected=await request("/chat",user,"POST",{...chat,question:"Write a college essay"});
+    assert.equal(rejected.status,422);assert.equal(calls.length,4);
+    await age(user);assert.equal((await request("/weekly",user,"POST",{consent:true,goal:"balanced",readiness:"normal"})).status,429);
+    assert.equal((await grant(user,"complimentary",5)).status,200);
+    mode="block";assert.equal((await request("/chat",user,"POST",chat)).status,422);
+    await age(user);
+    mode="allow";const weekly=await request("/weekly",user,"POST",{consent:true,goal:"balanced",readiness:"low"});
+    assert.equal(weekly.status,200);assert.equal((await weekly.json()).days.length,7);
+    await age(user);
+    assert.equal((await grant(user,"suspended")).status,200);
+    assert.equal((await request("/chat",user,"POST",chat)).status,403);
+    const ownerData=await request("/admin",owner);assert.equal(ownerData.status,200);
+    const payload=await ownerData.json();const m=payload.users.find((u:{id:string})=>u.id===user);
+    assert.equal(m.usage.month,4);assert.equal(m.usage.rejected,2);
+    assert.equal(JSON.stringify(payload).includes("PRIVATE NOTE"),false);
+    // The same database keeps the usage allowance after creating a new router/instance.
+    const disabled=express();disabled.use(express.json());disabled.use(createCoachRouter(db,req=>req.get("x-test-user")??null,{...c,freeTrials:true,globalMonthlyRequests:0},model));
+    const s2=disabled.listen(0,"127.0.0.1");await once(s2,"listening");
+    try{const a=s2.address();assert.ok(a&&typeof a!=="string");assert.equal((await fetch("http://127.0.0.1:"+a.port+"/chat",{method:"POST",headers:{"Content-Type":"application/json","x-test-user":stranger},body:JSON.stringify(chat)})).status,429);}finally{await new Promise<void>(r=>s2.close(()=>r()));}
+  }finally{
+    await new Promise<void>(r=>server.close(()=>r()));
+    try{await db.query("DELETE FROM users WHERE id=ANY($1)",[ids]);}finally{await db.end();}
+  }
+});

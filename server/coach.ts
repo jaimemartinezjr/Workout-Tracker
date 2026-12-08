@@ -5,7 +5,7 @@ import type {Pool,PoolClient} from "pg";
 type Tier="free"|"complimentary"|"premium"|"beta"|"suspended"|"owner";
 type Membership={tier:Tier;monthly_limit:number|null;expires_at:string|null};
 type Counts={lifetime:number;month:number;day:number;last_seconds:number|null;input_tokens:number;output_tokens:number;rejected:number;reserved_tokens:number};
-export type CoachConfig={apiKey:string;model:string;owners:ReadonlySet<string>;enabled:boolean;globalMonthlyRequests:number;globalDailyRequests:number;globalMonthlyTokens:number;inputPrice:number;outputPrice:number};
+export type CoachConfig={apiKey:string;model:string;owners:ReadonlySet<string>;enabled:boolean;freeTrials:boolean;globalMonthlyRequests:number;globalDailyRequests:number;globalMonthlyTokens:number;inputPrice:number;outputPrice:number};
 type Turn={role:"user"|"coach";text:string};
 type Input={feature:"chat";question:string;history:Turn[]}|{feature:"weekly";goal:"balanced"|"strength"|"running";readiness:"normal"|"low"};
 type Usage={input_tokens:number;output_tokens:number};
@@ -20,10 +20,10 @@ const dayStart="date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'";
 const monthStart="date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'";
 const lockKey=813764210;
 const available=(c:CoachConfig)=>c.enabled&&!!c.apiKey&&!!c.model&&c.owners.size>0;
-function boundedEnv(value:string|undefined,fallback:number,max:number){const n=Number(value);return value!==undefined&&value!==""&&Number.isSafeInteger(n)&&n>=0&&n<=max?n:fallback;}
+function boundedEnv(value:string|undefined,fallback:number,max:number){const n=Number(value);return value===undefined||value===""?fallback:Number.isSafeInteger(n)&&n>=0&&n<=max?n:0;}
 export function coachConfig(env:NodeJS.ProcessEnv):CoachConfig{
   const rate=(v:string|undefined)=>v&&Number.isFinite(Number(v))&&Number(v)>=0?Number(v):0;
-  return {apiKey:env.OPENAI_API_KEY??"",model:env.AI_COACH_MODEL??env.AI_PLANNER_MODEL??"",owners:new Set((env.AI_COACH_OWNER_IDS??"").split(",").map(v=>v.trim()).filter(Boolean)),enabled:env.AI_COACH_ENABLED==="true",globalMonthlyRequests:boundedEnv(env.AI_COACH_GLOBAL_MONTHLY_REQUESTS,250,100000),globalDailyRequests:boundedEnv(env.AI_COACH_GLOBAL_DAILY_REQUESTS,30,10000),globalMonthlyTokens:boundedEnv(env.AI_COACH_GLOBAL_MONTHLY_RESERVED_TOKENS,10000000,1000000000),inputPrice:rate(env.AI_COACH_INPUT_USD_PER_MILLION),outputPrice:rate(env.AI_COACH_OUTPUT_USD_PER_MILLION)};
+  return {apiKey:env.OPENAI_API_KEY??"",model:env.AI_COACH_MODEL??env.AI_PLANNER_MODEL??"",owners:new Set((env.AI_COACH_OWNER_IDS??"").split(",").map(v=>v.trim()).filter(Boolean)),enabled:env.AI_COACH_ENABLED==="true",freeTrials:env.AI_COACH_FREE_TRIALS_ENABLED==="true",globalMonthlyRequests:boundedEnv(env.AI_COACH_GLOBAL_MONTHLY_REQUESTS,250,100000),globalDailyRequests:boundedEnv(env.AI_COACH_GLOBAL_DAILY_REQUESTS,30,10000),globalMonthlyTokens:boundedEnv(env.AI_COACH_GLOBAL_MONTHLY_RESERVED_TOKENS,10000000,1000000000),inputPrice:rate(env.AI_COACH_INPUT_USD_PER_MILLION),outputPrice:rate(env.AI_COACH_OUTPUT_USD_PER_MILLION)};
 }
 export function parseCoachInput(feature:"chat"|"weekly",body:unknown):Input|null {
   if(!body||typeof body!=="object"||Array.isArray(body))return null;
@@ -81,7 +81,7 @@ async function reserve(db:Pool,user:string,feature:Input["feature"],c:CoachConfi
     // One transaction-wide advisory lock serializes all budget reservations and membership updates.
     await conn.query("SELECT pg_advisory_xact_lock($1)",[lockKey]);
     const member=await readMember(conn,user,c);
-    if(!member||member.tier==="suspended"){await conn.query("ROLLBACK");return {status:403 as const};}
+    if(!member||member.tier==="suspended"||(member.tier==="free"&&!c.freeTrials)){await conn.query("ROLLBACK");return {status:403 as const};}
     const own=await count(conn,user), global=await count(conn);
     if(allowance(member,own).remaining===0||own.day>=10||(own.last_seconds!==null&&own.last_seconds<30)||global.month>=c.globalMonthlyRequests||global.day>=c.globalDailyRequests||global.reserved_tokens+RESERVE>c.globalMonthlyTokens){
       await conn.query("ROLLBACK");return {status:429 as const};
@@ -144,7 +144,7 @@ export function createCoachRouter(db:Pool,resolve:(r:Request)=>string|null,c:Coa
     try{
       const member=await readMember(db,id,c);if(!member){res.status(404).json({error:"Account not found."});return;}
       const counts=await count(db,id);
-      res.json({available:available(c)&&member.tier!=="suspended",owner:c.owners.has(id),tier:member.tier,...allowance(member,counts),usedThisMonth:counts.month});
+      res.json({available:available(c)&&member.tier!=="suspended"&&(member.tier!=="free"||c.freeTrials),owner:c.owners.has(id),tier:member.tier,...allowance(member,counts),usedThisMonth:counts.month});
     }catch{res.status(503).json({error:"Coaching status unavailable."});}
   });
   for(const feature of ["chat","weekly"] as const)router.post("/"+feature,async(req,res)=>{

@@ -29,7 +29,7 @@ function MemberEditor({member,onSave,busy}:{member:Member;onSave:(id:string,tier
     <button type="button" disabled={busy||!valid||(tier==="beta"&&!expires)} className="workouts-button workouts-button-quiet" onClick={()=>onSave(member.id,tier,limit===""?null:Number(limit),member.tier==="owner"||!expires?null:expires+"T00:00:00Z")}>Save membership</button>
   </div>;
 }
-export default function CoachPanel({getToken}:{getToken:Token}){
+export default function CoachPanel({getToken,refreshKey=0}:{getToken:Token;refreshKey?:number}){
   const [status,setStatus]=useState<Status|null>(null);
   const [turns,setTurns]=useState<Turn[]>([]);
   const [question,setQuestion]=useState("");
@@ -41,7 +41,7 @@ export default function CoachPanel({getToken}:{getToken:Token}){
   const [adminError,setAdminError]=useState("");
   const [after,setAfter]=useState("");
   const refresh=async()=>{try{setStatus(await api<Status>(getToken,""));}catch{setStatus(null);}};
-  useEffect(()=>{let current=true;void api<Status>(getToken,"").then(s=>{if(current)setStatus(s);}).catch(()=>{if(current)setStatus(null);});return()=>{current=false;};},[getToken]);
+  useEffect(()=>{let current=true;void api<Status>(getToken,"").then(s=>{if(current)setStatus(s);}).catch(()=>{if(current)setStatus(null);});return()=>{current=false;};},[getToken,refreshKey]);
   const send=async()=>{
     const q=question.trim();if(!q||!consent||busy||!status?.available||status.remaining<=0)return;
     setBusy(true);setError("");
