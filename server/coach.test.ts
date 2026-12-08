@@ -4,12 +4,12 @@ import express from "express";
 import {once} from "node:events";
 import {randomUUID} from "node:crypto";
 import {Pool} from "pg";
-import {allowance,coachConfig,parseCoachInput,createCoachRouter,type CoachConfig,type CoachModel} from "./coach.js";
+import {allowance,budgetUsedCents,coachConfig,parseCoachInput,createCoachRouter,type CoachConfig,type CoachModel} from "./coach.js";
 
 test("coach config defaults to disabled and does not enable trials automatically",()=>{
   const c=coachConfig({});
   assert.equal(c.enabled,false);assert.equal(c.freeTrials,false);
-  assert.equal(c.globalMonthlyRequests,250);
+  assert.equal(c.globalMonthlyRequests,500);
   assert.equal(coachConfig({AI_COACH_GLOBAL_MONTHLY_REQUESTS:"bogus"}).globalMonthlyRequests,0);
   assert.equal(coachConfig({AI_COACH_ENABLED:"true",AI_COACH_FREE_TRIALS_ENABLED:"true",AI_COACH_OWNER_IDS:" abc , def "}).owners.has("abc"),true);
 });
@@ -24,7 +24,7 @@ test("coach input requires consent, bounds text/history and rejects arbitrary we
 test("free lifetime, premium monthly and suspended allowances",()=>{
   const counts={lifetime:12,month:4,day:1,last_seconds:60,input_tokens:0,output_tokens:0,rejected:0,reserved_tokens:0};
   assert.equal(allowance({tier:"free",monthly_limit:100,expires_at:null},counts).remaining,0);
-  assert.equal(allowance({tier:"premium",monthly_limit:null,expires_at:null},counts).remaining,96);
+  assert.equal(allowance({tier:"premium",monthly_limit:null,expires_at:null},counts).remaining,496);
   assert.equal(allowance({tier:"complimentary",monthly_limit:5,expires_at:null},counts).remaining,1);
   assert.equal(allowance({tier:"suspended",monthly_limit:100,expires_at:null},counts).remaining,0);
 });
@@ -34,13 +34,14 @@ test("coach database integration: owner permissions, private beta, scope, isolat
   const db=new Pool({connectionString:process.env.DATABASE_URL});
   const owner="coach-owner-"+randomUUID(), user="coach-user-"+randomUUID(), stranger="coach-stranger-"+randomUUID();
   const ids=[owner,user,stranger];
-  const c:CoachConfig={...coachConfig({}),apiKey:"test-only",model:"mock",enabled:true,owners:new Set([owner]),globalMonthlyRequests:1000,globalDailyRequests:1000,globalMonthlyTokens:40000000};
+  const c:CoachConfig={...coachConfig({}),apiKey:"test-only",model:"mock",enabled:true,owners:new Set([owner]),globalMonthlyRequests:1000,globalDailyRequests:1000,globalMonthlyTokens:40000000,inputPrice:0.75,outputPrice:4.5,globalBudgetCents:5000,memberBudgetCents:5000,ownerBudgetCents:5000};
   const calls:{instructions:string;data:unknown}[]=[];
   let mode:"allow"|"reject"|"block"="allow";
+  let general=false;
   const model:CoachModel=async(instructions,data,schema)=>{
     calls.push({instructions,data});
     const isVerdict=Object.hasOwn(schema.properties as object,"allowed");
-    return {value:isVerdict?{allowed:mode!=="reject"&&!(mode==="block"&&instructions.startsWith("Independently"))}:{answer:"Try an easy session.",days:(data as {request?:{feature?:string}}).request?.feature==="weekly"?Array(7).fill("Rest or easy movement"):[]},usage:{input_tokens:20,output_tokens:5}};
+    return {value:isVerdict?{allowed:mode!=="reject"&&!(mode==="block"&&instructions.startsWith("Independently")),needs_history:!general}:{answer:"Try an easy session.",days:(data as {request?:{feature?:string}}).request?.feature==="weekly"?Array(7).fill("Rest or easy movement"):[]},usage:{input_tokens:20,output_tokens:5}};
   };
   const app=express();app.use(express.json());
   app.use("/api/coach",createCoachRouter(db,req=>req.get("x-test-user")??null,c,model));
@@ -50,7 +51,7 @@ test("coach database integration: owner permissions, private beta, scope, isolat
   const request=(path:string,id?:string,method="GET",body?:unknown)=>fetch(base+path,{method,headers:{"Content-Type":"application/json",...(id?{"x-test-user":id}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})});
   const chat={consent:true,question:"How should I train bench press?",history:[]};
   const grant=(id:string,tier:string,limit:number|null=2,expires_at:string|null=null)=>request("/admin/"+id,owner,"PUT",{tier,monthly_limit:limit,expires_at});
-  const age=async(id:string)=>{await db.query("UPDATE coach_usage SET created_at=now()-interval '1 minute' WHERE user_id=$1",[id]);};
+  const age=async(id:string)=>{await db.query("UPDATE coach_usage SET created_at=now()-interval '3 seconds' WHERE user_id=$1",[id]);};
   try{
     for(const id of ids)await db.query("INSERT INTO users(id,email) VALUES($1,$2)",[id,id+"@example.invalid"]);
     for(const [id,name] of [[user,"Own Bench"],[stranger,"OTHER USER SECRET LIFT"]]){
@@ -80,11 +81,18 @@ test("coach database integration: owner permissions, private beta, scope, isolat
     mode="allow";const weekly=await request("/weekly",user,"POST",{consent:true,goal:"balanced",readiness:"low"});
     assert.equal(weekly.status,200);assert.equal((await weekly.json()).days.length,7);
     await age(user);
+    general=true;
+    const priorCalls=calls.length;
+    assert.equal((await request("/chat",user,"POST",{...chat,question:"What is a Romanian deadlift?"})).status,200);
+    assert.equal((calls[priorCalls+1].data as {training:unknown}).training,null);
+    await age(user);
+    assert.equal((await request("/admin/"+user,owner,"PUT",{tier:"complimentary",monthly_limit:500,monthly_budget_cents:0,expires_at:null})).status,200);
+    assert.equal((await request("/chat",user,"POST",chat)).status,429);
     assert.equal((await grant(user,"suspended")).status,200);
     assert.equal((await request("/chat",user,"POST",chat)).status,403);
     const ownerData=await request("/admin",owner);assert.equal(ownerData.status,200);
     const payload=await ownerData.json();const m=payload.users.find((u:{id:string})=>u.id===user);
-    assert.equal(m.usage.month,4);assert.equal(m.usage.rejected,2);
+    assert.equal(m.usage.month,5);assert.equal(m.usage.rejected,2);
     assert.equal(JSON.stringify(payload).includes("PRIVATE NOTE"),false);
     // The same database keeps the usage allowance after creating a new router/instance.
     const disabled=express();disabled.use(express.json());disabled.use(createCoachRouter(db,req=>req.get("x-test-user")??null,{...c,freeTrials:true,globalMonthlyRequests:0},model));
@@ -94,4 +102,13 @@ test("coach database integration: owner permissions, private beta, scope, isolat
     await new Promise<void>(r=>server.close(()=>r()));
     try{await db.query("DELETE FROM users WHERE id=ANY($1)",[ids]);}finally{await db.end();}
   }
+});
+
+test("higher conversational limits and estimated cost reservations",()=>{
+  const counts={lifetime:2,month:20,day:12,last_seconds:3,input_tokens:500,output_tokens:200,rejected:0,reserved_tokens:40000,known_input_tokens:500,known_output_tokens:200,unknown_tokens:40000};
+  assert.equal(allowance({tier:"free",monthly_limit:null,expires_at:null},counts).remaining,8);
+  assert.equal(allowance({tier:"premium",monthly_limit:null,expires_at:null},counts).remaining,480);
+  assert.equal(allowance({tier:"owner",monthly_limit:null,expires_at:null},counts).remaining,1480);
+  assert.equal(coachConfig({}).globalDailyRequests,150);
+  assert.ok(Math.abs(budgetUsedCents(counts,{...coachConfig({}),inputPrice:.75,outputPrice:4.5})-18.1275)<.00001);
 });

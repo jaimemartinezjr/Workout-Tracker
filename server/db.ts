@@ -56,7 +56,7 @@ export async function initializeDatabase() {
       );
     }
     try {
-      await pool.query("SELECT user_id,tier,monthly_limit,expires_at FROM public.coach_memberships LIMIT 0");
+      await pool.query("SELECT user_id,tier,monthly_limit,monthly_budget_cents,expires_at FROM public.coach_memberships LIMIT 0");
       await pool.query("SELECT id,user_id,feature,outcome,reserved_tokens,input_tokens,output_tokens FROM public.coach_usage LIMIT 0");
     } catch {
       throw new Error("Production database is missing AI coach tables. Review and apply the additive development schema before publishing.");
