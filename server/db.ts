@@ -55,6 +55,12 @@ export async function initializeDatabase() {
         "Production database does not yet support optional run calories. Re-publish this app so Replit can sync the development schema.",
       );
     }
+    try {
+      await pool.query("SELECT user_id,tier,monthly_limit,expires_at FROM public.coach_memberships LIMIT 0");
+      await pool.query("SELECT id,user_id,feature,outcome,reserved_tokens,input_tokens,output_tokens FROM public.coach_usage LIMIT 0");
+    } catch {
+      throw new Error("Production database is missing AI coach tables. Review and apply the additive development schema before publishing.");
+    }
     return;
   }
 
@@ -100,4 +106,5 @@ export async function initializeDatabase() {
   );
   await pool.query(optionalRunCaloriesSchema);
   await pool.query(await readFile(new URL("./migrations/008_superset_groups.sql", import.meta.url), "utf8"));
+  await pool.query(await readFile(new URL("./migrations/009_coach.sql", import.meta.url), "utf8"));
 }

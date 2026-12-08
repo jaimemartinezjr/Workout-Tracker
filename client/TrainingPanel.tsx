@@ -4,6 +4,7 @@ import {getWorkout,type WorkoutListItem} from "./workoutsApi";
 import {localWeekStart} from "./progressOverview";
 import {calendarDays,shiftWeek,strengthAnalytics,weeklyMileage,workoutCsv,suggestWeek} from "./trainingTools";
 import "./trainingPanel.css";
+import CoachPanel from "./CoachPanel";
 type Props={accountId?:string;workouts:WorkoutListItem[];getToken:()=>Promise<string|null>;liftHistory:LiftHistoryPoint[];historyAvailable:boolean;listAvailable:boolean;weightUnit:"kg"|"lb";distanceUnit:"km"|"mi"};
 export default function TrainingPanel({accountId,workouts,getToken,liftHistory,historyAvailable,listAvailable,weightUnit,distanceUnit}:Props) {
   const [week,setWeek]=useState(()=>localWeekStart());
@@ -21,7 +22,7 @@ export default function TrainingPanel({accountId,workouts,getToken,liftHistory,h
     if(accountId)void (async()=>{
       try{
         const token=await getToken();
-        const response=await fetch("/api/planner",{headers:token?{Authorization:"Bearer "+token}:{}});
+        const response=await fetch("/api/coach",{headers:token?{Authorization:"Bearer "+token}:{}});
         const payload=await response.json() as {available?:boolean};
         if(current)setAiAvailable(response.ok&&payload.available===true);
       }catch{if(current)setAiAvailable(false);}
@@ -45,11 +46,11 @@ export default function TrainingPanel({accountId,workouts,getToken,liftHistory,h
   };
   const requestAI=async()=>{
     if(!aiAvailable||aiBusy||!historyAvailable||!listAvailable)return;
-    if(!window.confirm("Send a seven-day training summary, exercise names, suggested loads and distances, and your selected goal/readiness to OpenAI? Your notes, email, and account ID are not included. API usage may be billed to the app owner."))return;
+    if(!window.confirm("Send recent workout sets, run distances/pace, goals, units and selected goal/readiness to OpenAI? Your notes, email, and account ID are not included. This uses one coaching allowance, even if the request fails."))return;
     setAiBusy(true);setError("");setProposal(null);
     try{
       const token=await getToken();
-      const response=await fetch("/api/planner",{method:"POST",headers:{"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},body:JSON.stringify({goal,readiness,sessions:suggestWeek(liftHistory,workouts,week,goal,readiness)})});
+      const response=await fetch("/api/coach/weekly",{method:"POST",headers:{"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},body:JSON.stringify({goal,readiness,consent:true})});
       const result=await response.json() as {days?:string[];error?:string};
       if(!response.ok||!Array.isArray(result.days)||result.days.length!==7||!result.days.every(d=>typeof d==="string"))throw Error(result.error??"AI planning failed.");
       setProposal({week,days:result.days});
@@ -64,6 +65,7 @@ export default function TrainingPanel({accountId,workouts,getToken,liftHistory,h
   return <section className="training-panel" aria-label="Training tools">
     <header><div><span className="workouts-overline">TRAINING TOOLS</span><h2>Plan &amp; measure</h2></div><button type="button" className="workouts-button workouts-button-quiet" disabled={busy||!listAvailable} onClick={()=>void exportData()}>{busy?"Exporting…":"Export workout CSV"}</button></header>
     {error&&<p role="alert">{error}</p>}
+    <CoachPanel getToken={getToken}/>
     <details><summary>Weekly analytics and personal records</summary>
       {(!historyAvailable||!listAvailable)&&<p role="status">Some history is still loading or unavailable; totals may be incomplete.</p>}
       <div className="training-stats"><span>Sets <strong>{analytics.sets}</strong></span><span>Lift volume <strong>{Math.round(analytics.volume*factor).toLocaleString()} {weightUnit}</strong></span><span>Run distance <strong>{mileage.toFixed(2)} {distanceUnit}</strong></span></div>

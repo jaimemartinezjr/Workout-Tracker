@@ -8,7 +8,7 @@ import { createGoalsRouter } from "./goals.js";
 import { createProgressRouter } from "./progress.js";
 import { createTemplatesRouter } from "./templates.js";
 import { createWorkoutsRouter } from "./workouts.js";
-import { createPlannerRouter } from "./planner.js";
+import { createCoachRouter, coachConfig } from "./coach.js";
 
 const requiredEnvironment = [
   "CLERK_PUBLISHABLE_KEY",
@@ -164,14 +164,13 @@ app.use(
   }),
 );
 
-app.use("/api/planner", createPlannerRouter(request => {
+// Both AI entry points share the same persistent membership and budget checks.
+app.use("/api/coach", createCoachRouter(pool, request=>{
   const {isAuthenticated,userId}=getAuth(request);
   return isAuthenticated?userId:null;
-},{
-  apiKey:process.env.OPENAI_API_KEY??"",
-  model:process.env.AI_PLANNER_MODEL??"",
-  allowedUsers:new Set((process.env.AI_PLANNER_ALLOWED_USER_IDS??"").split(",").map(id=>id.trim()).filter(Boolean)),
-}));
+},coachConfig(process.env)));
+// Retire the unmetered legacy endpoint; the free planner stays client-side.
+app.all("/api/planner", (_req,res)=>res.status(410).json({error:"Update the app to use the new AI coach."}));
 
 app.get("/api/health", (_request, response) => {
   response.json({ status: "ok" });
