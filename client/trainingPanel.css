@@ -11,3 +11,5 @@
 .coach-member{border:1px solid #455646;border-radius:8px;margin:8px 0;padding:10px;overflow-wrap:anywhere}
 .coach-member input,.coach-member select{width:100%;min-width:0;box-sizing:border-box;background:#202622;border:1px solid #58665a;border-radius:5px;color:inherit;padding:8px}
 .coach-member small{display:block}
+
+.coach-turn.notice{border-color:#a88751}.coach-chat [role=status]{padding:8px}

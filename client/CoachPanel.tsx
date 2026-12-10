@@ -2,7 +2,8 @@ import {useEffect,useState} from "react";
 type Token=()=>Promise<string|null>;
 type Status={available:boolean;owner:boolean;tier:string;limit:number;remaining:number;period:string;usedThisMonth:number;dailyLimit:number;dailyRemaining:number};
 type Turn={role:"user"|"coach";text:string};
-type Usage={month:number;day:number;rejected:number;input_tokens:number;output_tokens:number;reserved_tokens:number};
+type DisplayTurn={role:"user"|"coach"|"notice";text:string};
+type Usage={month:number;day:number;rejected:number;failed?:number;completed?:number;input_tokens:number;output_tokens:number;reserved_tokens:number};
 type Member={id:string;email:string;tier:string;monthly_limit:number|null;monthly_budget_cents:number|null;budgetCents:number;budgetUsedCents:number;expires_at:string|null;remaining:number;usage:Usage;estimatedUsd:number|null};
 type Admin={users:Member[];next:string|null;global:Usage;estimatedUsd:number|null;globalLimits:{monthly:number;daily:number;reservedTokens:number;budgetCents:number};budgetUsedCents:number;enabled:boolean};
 async function api<T>(getToken:Token,path:string,options?:RequestInit):Promise<T>{
@@ -23,7 +24,7 @@ function MemberEditor({member,onSave,busy}:{member:Member;onSave:(id:string,tier
   const [budget,setBudget]=useState(member.monthly_budget_cents==null?"":String(member.monthly_budget_cents/100));
   const valid=(limit===""||(/^\d+$/.test(limit)&&Number(limit)<=5000))&&(budget===""||(/^\d+(\.\d{1,2})?$/.test(budget)&&Number(budget)<=10000));
   return <div className="coach-member">
-    <strong>{member.email}</strong><small>{member.tier} · {member.remaining} remaining · {member.usage.month} this month · {member.usage.rejected} rejected · {member.estimatedUsd===null?"Price not configured":"Estimated $"+member.estimatedUsd.toFixed(4)}</small>
+    <strong>{member.email}</strong><small>{member.tier} · {member.remaining} remaining · {member.usage.month} this month · {member.usage.completed??0} answered · {member.usage.rejected} rejected · {member.usage.failed??0} technical failures · {member.estimatedUsd===null?"Price not configured":"Estimated $"+member.estimatedUsd.toFixed(4)}</small>
     {member.tier==="owner"?<p>Owner (server-configured; cannot be suspended here)</p>:<label>Membership<select value={tier} onChange={e=>setTier(e.target.value)}>{["free","complimentary","premium","beta","suspended"].map(t=><option key={t} value={t}>{t}</option>)}</select></label>}
     <label>Monthly limit (blank = default)<input type="number" min="0" max="5000" value={limit} onChange={e=>setLimit(e.target.value)}/></label>
     <label>Monthly AI budget USD (blank = default)<input type="number" min="0" max="10000" step="0.01" value={budget} onChange={e=>setBudget(e.target.value)}/></label><small>Estimated budget usage: ${(member.budgetUsedCents/100).toFixed(2)} / ${(member.budgetCents/100).toFixed(2)}</small>
@@ -34,23 +35,26 @@ function MemberEditor({member,onSave,busy}:{member:Member;onSave:(id:string,tier
 export default function CoachPanel({getToken,refreshKey=0}:{getToken:Token;refreshKey?:number}){
   const [status,setStatus]=useState<Status|null>(null);
   const [turns,setTurns]=useState<Turn[]>([]);
+  const [display,setDisplay]=useState<DisplayTurn[]>([]);
+  const [statusError,setStatusError]=useState("");
   const [question,setQuestion]=useState("");
   const [consent,setConsent]=useState(false);
   const [busy,setBusy]=useState(false);
-  const [error,setError]=useState("");
+
   const [admin,setAdmin]=useState<Admin|null>(null);
   const [adminBusy,setAdminBusy]=useState(false);
   const [adminError,setAdminError]=useState("");
   const [after,setAfter]=useState("");
-  const refresh=async()=>{try{setStatus(await api<Status>(getToken,""));}catch{setStatus(null);}};
-  useEffect(()=>{let current=true;void api<Status>(getToken,"").then(s=>{if(current)setStatus(s);}).catch(()=>{if(current)setStatus(null);});return()=>{current=false;};},[getToken,refreshKey]);
+  const refresh=async()=>{try{setStatus(await api<Status>(getToken,""));setStatusError("");}catch{setStatus(null);setStatusError("Could not refresh coaching access. Your conversation is still shown below.");}};
+  useEffect(()=>{let current=true;void api<Status>(getToken,"").then(s=>{if(current){setStatus(s);setStatusError("");}}).catch(()=>{if(current){setStatus(null);setStatusError("Could not load coaching access. Try Refresh allowance.");}});return()=>{current=false;};},[getToken,refreshKey]);
   const send=async()=>{
     const q=question.trim();if(!q||!consent||busy||!status?.available||status.remaining<=0)return;
-    setBusy(true);setError("");
+    setBusy(true);setDisplay(t=>[...t,{role:"user",text:q}]);setQuestion("");
     try{
       const result=await api<{answer:string}>(getToken,"/chat",{method:"POST",body:JSON.stringify({question:q,history:trimHistory(turns),consent:true})});
-      setTurns(t=>[...t,{role:"user",text:q},{role:"coach",text:result.answer}]);setQuestion("");
-    }catch(e){setError(e instanceof Error?e.message:"Coach unavailable.");}
+      if(typeof result.answer!=="string"||!result.answer.trim())throw Error("The coach returned an empty answer. Please try again.");
+      setTurns(t=>[...t,{role:"user",text:q},{role:"coach",text:result.answer}]);setDisplay(t=>[...t,{role:"coach",text:result.answer}]);
+    }catch(e){setDisplay(t=>[...t,{role:"notice",text:e instanceof Error?e.message:"Coach unavailable."}]);}
     finally{await refresh();setBusy(false);}
   };
   const loadAdmin=async(cursor="")=>{setAdminBusy(true);setAdminError("");try{setAdmin(await api<Admin>(getToken,"/admin?after="+encodeURIComponent(cursor)));setAfter(cursor);}catch(e){setAdminError(e instanceof Error?e.message:"Dashboard unavailable.");}finally{setAdminBusy(false);}};
@@ -61,15 +65,17 @@ export default function CoachPanel({getToken,refreshKey=0}:{getToken:Token;refre
   return <details className="coach-panel"><summary>Stride AI Coach</summary>
     <div className="coach-heading"><strong>{status?.tier??"Coaching"} membership</strong><button type="button" className="workouts-text-button" onClick={()=>void refresh()}>Refresh allowance</button></div>
     {status&&<p>{status.remaining} of {status.limit} attempts remaining ({status.period}). {status.dailyRemaining} of {status.dailyLimit} attempts remaining today (UTC). Weekly AI plans share these allowances. Rejected or failed requests also count.</p>}
-    {!status?.available?<p>AI coaching is not enabled for this account. Workout logging and the basic planner remain free.</p>:<>
+    {statusError&&<p role="alert">{statusError}</p>}
+    {!status?.available?<p>{status?"AI coaching is not enabled for this account.":"Coaching access is unavailable."} Workout logging and the basic planner remain free.</p>:<>
       <p>Fitness, training, general nutrition and recovery only. AI can make mistakes; it is not medical care.</p>
       <div className="coach-prompts">{prompts.map(p=><button key={p} type="button" className="workouts-button workouts-button-quiet" disabled={busy} onClick={()=>setQuestion(p)}>{p}</button>)}</div>
-      <div className="coach-chat" aria-live="polite">{turns.map((t,i)=><div key={i} className={"coach-turn "+t.role}><strong>{t.role==="user"?"You":"Stride Coach"}</strong><p>{t.text}</p></div>)}</div>
-      {error&&<p role="alert">{error}</p>}
+    </>}
+    <div className="coach-chat" role="log" aria-label="Coaching conversation" aria-live="polite">{display.map((t,i)=><div key={i} className={"coach-turn "+t.role}><strong>{t.role==="user"?"You":t.role==="notice"?"Coach notice":"Stride Coach"}</strong><p>{t.text}</p></div>)}{busy&&<p role="status">Processing your question and reviewing the answer…</p>}</div>
+    {status?.available&&<>
       <label>Ask about your training<textarea rows={3} maxLength={1000} value={question} disabled={busy} onChange={e=>setQuestion(e.target.value)} placeholder="What should I train today?"/></label>
       <label className="coach-consent"><input type="checkbox" checked={consent} disabled={busy} onChange={e=>setConsent(e.target.checked)}/> I agree to send my question, recent chat context, recent logged lifts/runs, goals and units to OpenAI for coaching. No account identifiers, email or workout notes are sent automatically.</label>
       <p>Do not enter private identifiers or medical records. Chat is kept only in this open app view; clearing or refreshing removes it here. Provider data handling is separate.</p>
-      <div className="coach-heading"><button type="button" className="workouts-button workouts-button-primary" disabled={!consent||busy||!question.trim()||status.remaining<=0} onClick={()=>void send()}>{busy?"Coaching…":"Ask coach"}</button><button type="button" className="workouts-text-button" disabled={busy} onClick={()=>{setTurns([]);setQuestion("");setError("");setConsent(false);}}>Clear chat</button></div>
+      <div className="coach-heading"><button type="button" className="workouts-button workouts-button-primary" disabled={!consent||busy||!question.trim()||status.remaining<=0} onClick={()=>void send()}>{busy?"Coaching…":"Ask coach"}</button><button type="button" className="workouts-text-button" disabled={busy} onClick={()=>{setTurns([]);setDisplay([]);setQuestion("");setConsent(false);}}>Clear chat</button></div>
     </>}
     {status?.owner&&<section className="coach-admin" aria-label="Owner membership dashboard"><h3>Owner membership dashboard</h3><p>Membership grants are independent of payments. No private chat messages are shown.</p>
       <button type="button" className="workouts-button workouts-button-quiet" disabled={adminBusy} onClick={()=>void loadAdmin()}>Load / refresh accounts</button>
