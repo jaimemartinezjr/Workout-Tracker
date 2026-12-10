@@ -1,4 +1,4 @@
-import {useEffect,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 type Token=()=>Promise<string|null>;
 type Status={available:boolean;owner:boolean;tier:string;limit:number;remaining:number;period:string;usedThisMonth:number;dailyLimit:number;dailyRemaining:number};
 type Turn={role:"user"|"coach";text:string};
@@ -36,10 +36,12 @@ export default function CoachPanel({getToken,refreshKey=0}:{getToken:Token;refre
   const [status,setStatus]=useState<Status|null>(null);
   const [turns,setTurns]=useState<Turn[]>([]);
   const [display,setDisplay]=useState<DisplayTurn[]>([]);
+  const chatRef=useRef<HTMLDivElement>(null);
   const [statusError,setStatusError]=useState("");
   const [question,setQuestion]=useState("");
   const [consent,setConsent]=useState(false);
   const [busy,setBusy]=useState(false);
+  useEffect(()=>{const el=chatRef.current;if(el)el.scrollTop=el.scrollHeight;},[display,busy]);
 
   const [admin,setAdmin]=useState<Admin|null>(null);
   const [adminBusy,setAdminBusy]=useState(false);
@@ -70,13 +72,14 @@ export default function CoachPanel({getToken,refreshKey=0}:{getToken:Token;refre
       <p>Fitness, training, general nutrition and recovery only. AI can make mistakes; it is not medical care.</p>
       <div className="coach-prompts">{prompts.map(p=><button key={p} type="button" className="workouts-button workouts-button-quiet" disabled={busy} onClick={()=>setQuestion(p)}>{p}</button>)}</div>
     </>}
-    <div className="coach-chat" role="log" aria-label="Coaching conversation" aria-live="polite">{display.map((t,i)=><div key={i} className={"coach-turn "+t.role}><strong>{t.role==="user"?"You":t.role==="notice"?"Coach notice":"Stride Coach"}</strong><p>{t.text}</p></div>)}{busy&&<p role="status">Processing your question and reviewing the answer…</p>}</div>
+    <div ref={chatRef} className="coach-chat" role="log" aria-label="Coaching conversation" aria-live="polite">{display.map((t,i)=><div key={i} className={"coach-turn "+t.role}><strong>{t.role==="user"?"You":t.role==="notice"?"Coach notice":"Stride Coach"}</strong><p>{t.text}</p></div>)}{busy&&<p role="status">Processing your question and reviewing the answer…</p>}</div>
     {status?.available&&<>
       <label>Ask about your training<textarea rows={3} maxLength={1000} value={question} disabled={busy} onChange={e=>setQuestion(e.target.value)} placeholder="What should I train today?"/></label>
       <label className="coach-consent"><input type="checkbox" checked={consent} disabled={busy} onChange={e=>setConsent(e.target.checked)}/> I agree to send my question, recent chat context, recent logged lifts/runs, goals and units to OpenAI for coaching. No account identifiers, email or workout notes are sent automatically.</label>
       <p>Do not enter private identifiers or medical records. Chat is kept only in this open app view; clearing or refreshing removes it here. Provider data handling is separate.</p>
-      <div className="coach-heading"><button type="button" className="workouts-button workouts-button-primary" disabled={!consent||busy||!question.trim()||status.remaining<=0} onClick={()=>void send()}>{busy?"Coaching…":"Ask coach"}</button><button type="button" className="workouts-text-button" disabled={busy} onClick={()=>{setTurns([]);setDisplay([]);setQuestion("");setConsent(false);}}>Clear chat</button></div>
+      <div className="coach-heading"><button type="button" className="workouts-button workouts-button-primary" disabled={!consent||busy||!question.trim()||status.remaining<=0} onClick={()=>void send()}>{busy?"Coaching…":"Ask coach"}</button></div>
     </>}
+    {(status?.available||display.length>0)&&<button type="button" className="workouts-text-button" disabled={busy} onClick={()=>{setTurns([]);setDisplay([]);setQuestion("");setConsent(false);}}>Clear chat</button>}
     {status?.owner&&<section className="coach-admin" aria-label="Owner membership dashboard"><h3>Owner membership dashboard</h3><p>Membership grants are independent of payments. No private chat messages are shown.</p>
       <button type="button" className="workouts-button workouts-button-quiet" disabled={adminBusy} onClick={()=>void loadAdmin()}>Load / refresh accounts</button>
       {adminError&&<p role="alert">{adminError}</p>}
