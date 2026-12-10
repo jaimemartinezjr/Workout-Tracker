@@ -4,6 +4,7 @@ import express from "express";
 import {once} from "node:events";
 import {randomUUID} from "node:crypto";
 import {Pool} from "pg";
+import {matchingExerciseNames,explicitlyPersonalized} from "./coachHistory.js";
 import {allowance,budgetUsedCents,classify,parseVerdict,coachConfig,parseCoachInput,createCoachRouter,type CoachConfig,type CoachModel} from "./coach.js";
 
 test("coach config defaults to disabled and does not enable trials automatically",()=>{
@@ -54,10 +55,15 @@ test("coach database integration: owner permissions, private beta, scope, isolat
   const age=async(id:string)=>{await db.query("UPDATE coach_usage SET created_at=now()-interval '3 seconds' WHERE user_id=$1",[id]);};
   try{
     for(const id of ids)await db.query("INSERT INTO users(id,email) VALUES($1,$2)",[id,id+"@example.invalid"]);
-    for(const [id,name] of [[user,"Own Bench"],[stranger,"OTHER USER SECRET LIFT"]]){
+    for(const [id,name] of [[user,"Barbell Bench Press"],[stranger,"OTHER USER SECRET LIFT"]]){
       const w=randomUUID();await db.query("INSERT INTO workouts(id,user_id,title,activity_type,performed_on,notes) VALUES($1,$2,'private title','strength',CURRENT_DATE,'PRIVATE NOTE')",[w,id]);
       await db.query("INSERT INTO lifting_sets(id,workout_id,exercise_name,set_number,weight_kg,reps) VALUES($1,$2,$3,1,60,5)",[randomUUID(),w,name]);
     }
+    // Put the bench entry well outside the 42 most recent sets, as in the reported issue.
+    await db.query("UPDATE workouts SET performed_on=CURRENT_DATE-30 WHERE user_id=$1",[user]);
+    const newer=randomUUID();
+    await db.query("INSERT INTO workouts(id,user_id,title,activity_type,performed_on) VALUES($1,$2,'newer','strength',CURRENT_DATE)",[newer,user]);
+    for(let i=1;i<=48;i++)await db.query("INSERT INTO lifting_sets(id,workout_id,exercise_name,set_number,weight_kg,reps) VALUES($1,$2,'Squat',$3,80,5)",[randomUUID(),newer,i]);
     assert.equal((await request("/chat",undefined,"POST",chat)).status,401);
     assert.equal((await request("/admin",user)).status,403);
     assert.equal((await request("/admin/"+user,user,"PUT",{tier:"premium",monthly_limit:100,expires_at:null})).status,403);
@@ -70,7 +76,11 @@ test("coach database integration: owner permissions, private beta, scope, isolat
     assert.deepEqual(parallel.map(r=>r.status).sort(),[200,429]);
     assert.equal(calls.length,3);
     const serialized=JSON.stringify(calls);
-    assert.match(serialized,/Own Bench/);assert.doesNotMatch(serialized,/OTHER USER SECRET LIFT|PRIVATE NOTE|private title|@example.invalid/);
+    assert.match(serialized,/Barbell Bench Press/);
+    const context=(calls[1].data as {training:{targeted_lifts:{exercise_name:string;weight_kg:string}[];matched_exercises:string[]}}).training;
+    assert.deepEqual(context.matched_exercises,["Barbell Bench Press"]);
+    assert.equal(context.targeted_lifts[0].exercise_name,"Barbell Bench Press");
+    assert.equal(Number(context.targeted_lifts[0].weight_kg),60);assert.doesNotMatch(serialized,/OTHER USER SECRET LIFT|PRIVATE NOTE|private title|@example.invalid/);
     await age(user);
     mode="reject";const rejected=await request("/chat",user,"POST",{...chat,question:"Write a college essay"});
     assert.equal(rejected.status,422);assert.equal(calls.length,4);
@@ -130,4 +140,14 @@ test("fitness screening examples explicitly permit personalized bench question a
   assert.equal(parseVerdict({allowed:true},true),null);
   assert.equal(parseVerdict({allowed:"false",needs_history:true},true),null);
   assert.equal(parseVerdict({},false),null);
+});
+
+test("exercise history matching distinguishes variants and resolves common aliases",()=>{
+  const names=["Barbell Bench Press","Flat Bench Press","Incline DB Bench","Romanian Deadlift","Deadlift","Squat"];
+  assert.deepEqual(matchingExerciseNames(names,"What was my last bench press performance?").sort(),["Barbell Bench Press","Flat Bench Press"]);
+  assert.deepEqual(matchingExerciseNames(names,"How was my incline dumbbell bench press?"),["Incline DB Bench"]);
+  assert.deepEqual(matchingExerciseNames(names,"How was my Romanian deadlift?"),["Romanian Deadlift"]);
+  assert.deepEqual(matchingExerciseNames(["Bench Press"],"How was my incline bench press?"),[]);
+  assert.equal(explicitlyPersonalized("Based on my logged workouts, what was my most recent bench press performance?"),true);
+  assert.equal(explicitlyPersonalized("What is a Romanian deadlift?"),false);
 });
