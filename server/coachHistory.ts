@@ -1,5 +1,6 @@
 // Exercise-specific retrieval over owned history; no provider call or client-supplied account ID.
 import type {Pool} from "pg";
+type LiftRow={date:string;exercise_name:string;weight_kg:string|number;reps:number;set_number:number;session_rank?:number};
 type Question={feature:"chat";question:string;history:{role:"user"|"coach";text:string}[]}|{feature:"weekly"};
 const normalized=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
 const groups=[
@@ -86,7 +87,7 @@ export async function trainingContext(db:Pool,id:string,request:Question){
       FROM goals WHERE user_id=$1 ORDER BY created_at DESC LIMIT 8`,[id]),
     db.query("SELECT weight_unit,distance_unit FROM users WHERE id=$1",[id])
   ]);
-  const context={units:units.rows[0],matched_exercises:matches,targeted_lifts:target.rows,lifts:recent.rows,exercise_overview:overview.rows,runs:runs.rows,goals:goals.rows,
+  const context={units:units.rows[0],matched_exercises:matches,targeted_lifts:target.rows as LiftRow[],lifts:recent.rows,exercise_overview:overview.rows,runs:runs.rows,goals:goals.rows,
     coverage:"Bounded sample: targeted lifts are searched across all owned dates for matched names (up to three sessions per name); overview has one representative set per listed exercise; recent lifts are a sample. Not complete workout history. Missing from this sample does not prove no logs exist."};
   const bytes=()=>Buffer.byteLength(JSON.stringify(context),"utf8");
   // Preserve relevant recent sessions first; remove generic samples before trimming targeted rows.
@@ -95,4 +96,19 @@ export async function trainingContext(db:Pool,id:string,request:Question){
   }
   if(bytes()>6500)throw Error("Context exceeds limit");
   return context;
+}
+
+export type TrainingContext=Awaited<ReturnType<typeof trainingContext>>;
+export function verifiedHistoryNotice(context:TrainingContext|null,question:string):string|null{
+  if(!context||!explicitlyPersonalized(question)||!(/\b(?:most recent|last|latest|previous|logged)\b/i.test(question))||!context.targeted_lifts.length)return null;
+  const latest=context.targeted_lifts.find(r=>Number(r.session_rank)===1);
+  if(!latest)return null;
+  // Only one matched exercise, with a bounded and strictly printable name. Do not echo arbitrary user-supplied instructions.
+  if(context.matched_exercises.length!==1||!(/^[A-Za-z0-9 ()'/-]{1,80}$/.test(latest.exercise_name))||!(/^\d{4}-\d{2}-\d{2}$/.test(latest.date)))return null;
+  const unit=context.units?.weight_unit==="lb"?"lb":"kg";
+  const rows=context.targeted_lifts.filter(r=>r.exercise_name===latest.exercise_name&&r.date===latest.date&&Number(r.session_rank)===1).slice(0,12);
+  if(!rows.length||rows.some(r=>!Number.isFinite(Number(r.weight_kg))||Number(r.weight_kg)<0||!Number.isSafeInteger(r.reps)||r.reps<=0||!Number.isSafeInteger(r.set_number)||r.set_number<=0))return null;
+  const format=(kg:number)=>String(Number((unit==="lb"?kg/0.45359237:kg).toFixed(unit==="lb"?1:3)));
+  const sets=rows.map(r=>"Set "+r.set_number+": "+format(Number(r.weight_kg))+" "+unit+" × "+r.reps+" reps").join("; ");
+  return "Verified workout log (not an AI recommendation): "+latest.exercise_name+" — "+latest.date+". "+sets+". These are the retrieved sets, not necessarily the complete session. I couldn't verify a coaching recommendation this time.";
 }

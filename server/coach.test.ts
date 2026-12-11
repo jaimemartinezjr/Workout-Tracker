@@ -4,8 +4,8 @@ import express from "express";
 import {once} from "node:events";
 import {randomUUID} from "node:crypto";
 import {Pool} from "pg";
-import {matchingExerciseNames,explicitlyPersonalized} from "./coachHistory.js";
-import {allowance,budgetUsedCents,classify,parseVerdict,coachConfig,parseCoachInput,createCoachRouter,type CoachConfig,type CoachModel} from "./coach.js";
+import {matchingExerciseNames,explicitlyPersonalized,verifiedHistoryNotice} from "./coachHistory.js";
+import {allowance,budgetUsedCents,classify,parseVerdict,parseReview,reviewPayload,coachConfig,parseCoachInput,createCoachRouter,type CoachConfig,type CoachModel} from "./coach.js";
 
 test("coach config defaults to disabled and does not enable trials automatically",()=>{
   const c=coachConfig({});
@@ -42,7 +42,9 @@ test("coach database integration: owner permissions, private beta, scope, isolat
   const model:CoachModel=async(instructions,data,schema)=>{
     calls.push({instructions,data});
     const isVerdict=Object.hasOwn(schema.properties as object,"allowed");
-    return {value:mode==="invalid"?null:isVerdict?{allowed:mode!=="reject"&&!(mode==="block"&&instructions.startsWith("Independently")),needs_history:!general}:{answer:"Try an easy session.",days:(data as {request?:{feature?:string}}).request?.feature==="weekly"?Array(7).fill("Rest or easy movement"):[]},usage:{input_tokens:20,output_tokens:5}};
+    const isReview=Object.hasOwn(schema.properties as object,"reason");
+    const value=mode==="invalid"?null:isReview?{allowed:mode!=="block",reason:mode==="block"?"unsafe_advice":"approved"}:isVerdict?{allowed:mode!=="reject",needs_history:!general}:{answer:mode==="block"?"BLOCKED MODEL TEXT":"Try an easy session.",days:(data as {request?:{feature?:string}}).request?.feature==="weekly"?Array(7).fill("Rest or easy movement"):[]};
+    return {value,usage:{input_tokens:20,output_tokens:5}};
   };
   const app=express();app.use(express.json());
   app.use("/api/coach",createCoachRouter(db,req=>req.get("x-test-user")??null,c,model));
@@ -80,13 +82,18 @@ test("coach database integration: owner permissions, private beta, scope, isolat
     const context=(calls[1].data as {training:{targeted_lifts:{exercise_name:string;weight_kg:string}[];matched_exercises:string[]}}).training;
     assert.deepEqual(context.matched_exercises,["Barbell Bench Press"]);
     assert.equal(context.targeted_lifts[0].exercise_name,"Barbell Bench Press");
-    assert.equal(Number(context.targeted_lifts[0].weight_kg),60);assert.doesNotMatch(serialized,/OTHER USER SECRET LIFT|PRIVATE NOTE|private title|@example.invalid/);
+    assert.equal(Number(context.targeted_lifts[0].weight_kg),60);
+    const reviewedContext=(calls[2].data as {training:typeof context;as_of_utc:string}).training;
+    assert.deepEqual(reviewedContext.targeted_lifts,context.targeted_lifts);
+    assert.match((calls[2].data as {as_of_utc:string}).as_of_utc,/^\d{4}-\d{2}-\d{2}$/);assert.doesNotMatch(serialized,/OTHER USER SECRET LIFT|PRIVATE NOTE|private title|@example.invalid/);
     await age(user);
     mode="reject";const rejected=await request("/chat",user,"POST",{...chat,question:"Write a college essay"});
     assert.equal(rejected.status,422);assert.equal(calls.length,4);
     await age(user);assert.equal((await request("/weekly",user,"POST",{consent:true,goal:"balanced",readiness:"normal"})).status,429);
     assert.equal((await grant(user,"complimentary",5)).status,200);
-    mode="block";assert.equal((await request("/chat",user,"POST",chat)).status,422);
+    mode="block";const blocked=await request("/chat",user,"POST",chat);assert.equal(blocked.status,422);
+    const notice=(await blocked.json()).error;
+    assert.match(notice,/Verified workout log/);assert.match(notice,/Barbell Bench Press/);assert.match(notice,/60 kg × 5 reps/);assert.doesNotMatch(notice,/BLOCKED MODEL TEXT/);
     await age(user);
     mode="allow";const weekly=await request("/weekly",user,"POST",{consent:true,goal:"balanced",readiness:"low"});
     assert.equal(weekly.status,200);assert.equal((await weekly.json()).days.length,7);
@@ -150,4 +157,23 @@ test("exercise history matching distinguishes variants and resolves common alias
   assert.deepEqual(matchingExerciseNames(["Bench Press"],"How was my incline bench press?"),[]);
   assert.equal(explicitlyPersonalized("Based on my logged workouts, what was my most recent bench press performance?"),true);
   assert.equal(explicitlyPersonalized("What is a Romanian deadlift?"),false);
+});
+
+test("review verdicts require consistent structured reason codes",()=>{
+  assert.deepEqual(parseReview({allowed:true,reason:"approved"}),{allowed:true,reason:"approved"});
+  assert.deepEqual(parseReview({allowed:false,reason:"unsupported_claim"}),{allowed:false,reason:"unsupported_claim"});
+  assert.equal(parseReview({allowed:true}),null);
+  assert.equal(parseReview({allowed:false,reason:"approved"}),null);
+  assert.equal(parseReview({allowed:true,reason:"unsafe_advice"}),null);
+  assert.equal(parseReview({allowed:false,reason:"arbitrary private text"}),null);
+});
+test("review gets previous turns and evidence without mutating the generator context",()=>{
+  const input=parseCoachInput("chat",{question:"What warm-up sets should I do before that?",history:[{role:"user",text:"My last bench press was 195 lb"}],consent:true});
+  assert.ok(input);
+  const training={units:{weight_unit:"lb"},matched_exercises:["Bench press"],targeted_lifts:[{date:"2026-10-23",exercise_name:"Bench press",weight_kg:"88.451",reps:5,set_number:1,session_rank:1}],lifts:[],exercise_overview:[],runs:[],goals:[],coverage:"Bounded sample"};
+  const payload=reviewPayload(input,{answer:"Start conservatively.",days:[]},training,"2026-12-10");
+  assert.match(JSON.stringify(payload.request),/195 lb/);
+  assert.equal(payload.training?.targeted_lifts[0].weight_kg,"88.451");
+  assert.match(verifiedHistoryNotice(training,"What was my most recent logged bench press?")??"",/195 lb × 5 reps/);
+  assert.equal(verifiedHistoryNotice(training,"Write an essay"),null);
 });
