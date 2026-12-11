@@ -211,7 +211,7 @@ export function createCoachRouter(db:Pool,resolve:(r:Request)=>string|null,c:Coa
       if(!reviewed.allowed){
         console.warn("Coach review blocked:",reviewed.reason);
         // Never display the blocked model text. A narrowly scoped log lookup may still show verified facts.
-        const facts=input.feature==="chat"?verifiedHistoryNotice(context,input.question):null;
+        const facts=input.feature==="chat"&&reviewed.reason!=="off_topic"&&reviewed.reason!=="instruction_leak"?verifiedHistoryNotice(context,input.question):null;
         outcome="blocked_output";reply={status:422,body:{error:facts??"The coach could not verify its recommendation. Please try a more specific training question."}};return;
       }
       outcome="allowed";reply={status:200,body:proposed};

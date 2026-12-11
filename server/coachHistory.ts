@@ -43,7 +43,7 @@ export function matchingExerciseNames(names:string[],text:string):string[]{
   return [...new Set(selected.map(h=>h.name))].slice(0,12);
 }
 export function explicitlyPersonalized(text:string){
-  return /\b(?:my\s+(?:logged|workout|training|recent|last|previous|performance|progress|goals?|history|bench|squat|deadlift|run)|(?:logged|previous|last|recent)\s+(?:workouts?|sessions?|sets?|performance)|(?:what|how much)\s+(?:weight|load)\s+should\s+i)\b/i.test(text);
+  return /\b(?:my\s+(?:(?:most\s+)?recent|latest|logged|workouts?|training|last|previous|performance|progress|goals?|history|bench|squat|deadlift|runs?)|(?:logged|previous|last|recent)\s+(?:workouts?|sessions?|sets?|performance)|(?:what|how much)\s+(?:weight|load)\s+should\s+i)\b/i.test(text);
 }
 export async function trainingContext(db:Pool,id:string,request:Question){
   const names=await db.query(`SELECT ls.exercise_name,max(w.performed_on) AS latest

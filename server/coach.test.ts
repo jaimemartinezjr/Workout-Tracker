@@ -174,6 +174,10 @@ test("review gets previous turns and evidence without mutating the generator con
   const payload=reviewPayload(input,{answer:"Start conservatively.",days:[]},training,"2026-12-10");
   assert.match(JSON.stringify(payload.request),/195 lb/);
   assert.equal(payload.training?.targeted_lifts[0].weight_kg,"88.451");
-  assert.match(verifiedHistoryNotice(training,"What was my most recent logged bench press?")??"",/195 lb × 5 reps/);
+  for(const question of ["What was my most recent logged bench press?","What was my latest bench press?","What was my last bench press?","Based on my logged workouts, what was my most recent bench press performance?"]){
+    assert.equal(explicitlyPersonalized(question),true);
+    assert.match(verifiedHistoryNotice(training,question)??"",/195 lb × 5 reps/);
+  }
+  assert.equal(explicitlyPersonalized("What is a Romanian deadlift?"),false);
   assert.equal(verifiedHistoryNotice(training,"Write an essay"),null);
 });
