@@ -13,3 +13,5 @@
 .coach-member small{display:block}
 
 .coach-turn.notice{border-color:#a88751}.coach-chat [role=status]{padding:8px}
+
+.training-days{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));align-items:start}.training-days textarea{line-height:1.45;min-height:7em}.coach-turn p{line-height:1.55}.coach-chat{max-height:min(480px,60vh)}

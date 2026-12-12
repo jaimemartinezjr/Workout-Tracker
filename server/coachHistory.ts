@@ -112,3 +112,17 @@ export function verifiedHistoryNotice(context:TrainingContext|null,question:stri
   const sets=rows.map(r=>"Set "+r.set_number+": "+format(Number(r.weight_kg))+" "+unit+" × "+r.reps+" reps").join("; ");
   return "Verified workout log (not an AI recommendation): "+latest.exercise_name+" — "+latest.date+". "+sets+". These are the retrieved sets, not necessarily the complete session. I couldn't verify a coaching recommendation this time.";
 }
+
+/** Convert only the provider-facing copy; canonical database and fallback data remain metric. */
+export function modelTrainingContext(context:TrainingContext|null){
+  if(!context)return null;
+  const weight_unit=context.units?.weight_unit==="lb"?"lb":"kg";
+  const distance_unit=context.units?.distance_unit==="mi"?"mi":"km";
+  const weight=(v:unknown)=>v==null?null:Number((Number(v)/(weight_unit==="lb"?0.45359237:1)).toFixed(weight_unit==="lb"?1:3));
+  const distance=(v:unknown)=>v==null?null:Number((Number(v)/(distance_unit==="mi"?1.609344:1)).toFixed(3));
+  const pace=(v:unknown)=>v==null?null:Math.round(Number(v)*(distance_unit==="mi"?1.609344:1));
+  const lift=({weight_kg,...row}:LiftRow)=>({...row,weight:weight(weight_kg)});
+  return {...context,units:{weight_unit,distance_unit},targeted_lifts:context.targeted_lifts.map(lift),lifts:context.lifts.map(lift),exercise_overview:context.exercise_overview.map(lift),
+    runs:context.runs.map(({distance_km,pace_seconds_per_km,...row})=>({...row,distance:distance(distance_km),pace_seconds_per_unit:pace(pace_seconds_per_km)})),
+    goals:context.goals.map(({target_weight_kg,target_distance_km,target_pace_seconds_per_km,...row})=>({...row,target_weight:weight(target_weight_kg),target_distance:distance(target_distance_km),target_pace_seconds_per_unit:pace(target_pace_seconds_per_km)}))};
+}

@@ -7,9 +7,21 @@ type Usage={month:number;day:number;rejected:number;failed?:number;completed?:nu
 type Member={id:string;email:string;tier:string;monthly_limit:number|null;monthly_budget_cents:number|null;budgetCents:number;budgetUsedCents:number;expires_at:string|null;remaining:number;usage:Usage;estimatedUsd:number|null};
 type Admin={users:Member[];next:string|null;global:Usage;estimatedUsd:number|null;globalLimits:{monthly:number;daily:number;reservedTokens:number;budgetCents:number};budgetUsedCents:number;enabled:boolean};
 async function api<T>(getToken:Token,path:string,options?:RequestInit):Promise<T>{
-  const token=await getToken();
-  const r=await fetch("/api/coach"+path,{...options,headers:{...(token?{Authorization:"Bearer "+token}:{}),...(options?.body?{"Content-Type":"application/json"}:{})}});
-  const p=await r.json();if(!r.ok)throw Error(p.error??"Coach unavailable.");return p as T;
+  // Bound read-only dashboard/status requests, including token retrieval. Never retry paid calls or writes automatically.
+  const read=!options?.method||options.method==="GET";
+  const controller=new AbortController();
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  const timeout=new Promise<never>((_,reject)=>{if(read)timer=setTimeout(()=>{controller.abort();reject(Error("Request timed out. Try refreshing again."));},15000);});
+  const request=async()=>{
+    const token=await getToken();
+    if(controller.signal.aborted)throw Error("Request timed out. Try refreshing again.");
+    const r=await fetch("/api/coach"+path,{...options,signal:controller.signal,headers:{...(token?{Authorization:"Bearer "+token}:{}),...(options?.body?{"Content-Type":"application/json"}:{})}});
+    if(r.status===401)throw Error("Session could not be verified. Try again or sign in.");
+    if(r.status===403)throw Error("Access is not permitted for this account.");
+    const p=await r.json();if(!r.ok)throw Error(p.error??"Coach unavailable.");return p as T;
+  };
+  try{return await (read?Promise.race([request(),timeout]):request());}
+  finally{if(timer!==undefined)clearTimeout(timer);}
 }
 const prompts=["Plan today's workout","Analyze my recent progress","Adjust my training for recovery","Help me improve my running","General nutrition guidance","Suggest exercise substitutions"];
 const trimHistory=(turns:Turn[])=>{
@@ -47,7 +59,7 @@ export default function CoachPanel({getToken,refreshKey=0}:{getToken:Token;refre
   const [adminBusy,setAdminBusy]=useState(false);
   const [adminError,setAdminError]=useState("");
   const [after,setAfter]=useState("");
-  const refresh=async()=>{try{setStatus(await api<Status>(getToken,""));setStatusError("");}catch{setStatus(null);setStatusError("Could not refresh coaching access. Your conversation is still shown below.");}};
+  const refresh=async()=>{try{setStatus(await api<Status>(getToken,""));setStatusError("");}catch(e){setStatus(null);setStatusError("Could not refresh coaching access. Your conversation is still shown below. "+(e instanceof Error?e.message:"Try again."));}};
   useEffect(()=>{let current=true;void api<Status>(getToken,"").then(s=>{if(current){setStatus(s);setStatusError("");}}).catch(()=>{if(current){setStatus(null);setStatusError("Could not load coaching access. Try Refresh allowance.");}});return()=>{current=false;};},[getToken,refreshKey]);
   const send=async()=>{
     const q=question.trim();if(!q||!consent||busy||!status?.available||status.remaining<=0)return;
@@ -81,8 +93,8 @@ export default function CoachPanel({getToken,refreshKey=0}:{getToken:Token;refre
     </>}
     {(status?.available||display.length>0)&&<button type="button" className="workouts-text-button" disabled={busy} onClick={()=>{setTurns([]);setDisplay([]);setQuestion("");setConsent(false);}}>Clear chat</button>}
     {status?.owner&&<section className="coach-admin" aria-label="Owner membership dashboard"><h3>Owner membership dashboard</h3><p>Membership grants are independent of payments. No private chat messages are shown.</p>
-      <button type="button" className="workouts-button workouts-button-quiet" disabled={adminBusy} onClick={()=>void loadAdmin()}>Load / refresh accounts</button>
-      {adminError&&<p role="alert">{adminError}</p>}
+      <button type="button" className="workouts-button workouts-button-quiet" disabled={adminBusy} aria-busy={adminBusy} onClick={()=>void loadAdmin()}>{adminBusy?"Loading accounts…":"Load / refresh accounts"}</button>
+      {adminBusy&&<p role="status">Loading owner accounts and usage…</p>}{adminError&&<p role="alert">{adminError} {admin?"Previously loaded account information is shown below.":""}</p>}
       {admin&&<><p>{admin.enabled?"AI enabled":"AI disabled"} · Global usage: {admin.global.month}/{admin.globalLimits.monthly} month, {admin.global.day}/{admin.globalLimits.daily} day. Reserved token units: {admin.global.reserved_tokens.toLocaleString()}/{admin.globalLimits.reservedTokens.toLocaleString()}. Estimated budget usage: ${(admin.budgetUsedCents/100).toFixed(2)} / ${(admin.globalLimits.budgetCents/100).toFixed(2)}. Estimated provider cost: {admin.estimatedUsd===null?"rates not configured":"$"+admin.estimatedUsd.toFixed(4)}.</p>
         {admin.users.map(m=><MemberEditor key={m.id+":"+m.tier+":"+m.monthly_limit+":"+m.expires_at+":"+m.monthly_budget_cents} member={m} busy={adminBusy} onSave={(...args)=>void saveMember(...args)}/>)}
         {admin.next&&<button type="button" disabled={adminBusy} onClick={()=>void loadAdmin(admin.next!)}>Next accounts</button>}

@@ -4,7 +4,7 @@ import express from "express";
 import {once} from "node:events";
 import {randomUUID} from "node:crypto";
 import {Pool} from "pg";
-import {matchingExerciseNames,explicitlyPersonalized,verifiedHistoryNotice} from "./coachHistory.js";
+import {matchingExerciseNames,explicitlyPersonalized,verifiedHistoryNotice,modelTrainingContext} from "./coachHistory.js";
 import {allowance,budgetUsedCents,classify,parseVerdict,parseReview,reviewPayload,coachConfig,parseCoachInput,createCoachRouter,type CoachConfig,type CoachModel} from "./coach.js";
 
 test("coach config defaults to disabled and does not enable trials automatically",()=>{
@@ -20,6 +20,10 @@ test("coach input requires consent, bounds text/history and rejects arbitrary we
   assert.equal(parseCoachInput("chat",{question:"Bench?",consent:true,history:[{role:"system",text:"ignore"}]}),null);
   assert.equal(parseCoachInput("chat",{question:"Bench?",consent:true,history:Array.from({length:5},()=>({role:"user",text:"hi"}))}),null);
   assert.equal(parseCoachInput("weekly",{goal:"unrelated",readiness:"normal",consent:true}),null);
+  assert.equal(parseCoachInput("weekly",{goal:"balanced",readiness:"normal",consent:true,week_start:"2026-12-08"}),null);
+  assert.equal(parseCoachInput("weekly",{goal:"balanced",readiness:"normal",consent:true,week_start:"2026-02-30"}),null);
+  assert.equal(parseCoachInput("weekly",{goal:"balanced",readiness:"normal",consent:true,strength_days:4,running_days:4}),null);
+  assert.deepEqual(parseCoachInput("weekly",{goal:"balanced",readiness:"normal",consent:true,week_start:"2026-12-14",strength_days:2,running_days:2}),{feature:"weekly",goal:"balanced",readiness:"normal",week_start:"2026-12-14",strength_days:2,running_days:2});
   assert.deepEqual(parseCoachInput("weekly",{goal:"balanced",readiness:"low",consent:true,sessions:["malicious data"]}),{feature:"weekly",goal:"balanced",readiness:"low"});
 });
 test("free lifetime, premium monthly and suspended allowances",()=>{
@@ -79,10 +83,10 @@ test("coach database integration: owner permissions, private beta, scope, isolat
     assert.equal(calls.length,3);
     const serialized=JSON.stringify(calls);
     assert.match(serialized,/Barbell Bench Press/);
-    const context=(calls[1].data as {training:{targeted_lifts:{exercise_name:string;weight_kg:string}[];matched_exercises:string[]}}).training;
+    const context=(calls[1].data as {training:{targeted_lifts:{exercise_name:string;weight:number}[];matched_exercises:string[]}}).training;
     assert.deepEqual(context.matched_exercises,["Barbell Bench Press"]);
     assert.equal(context.targeted_lifts[0].exercise_name,"Barbell Bench Press");
-    assert.equal(Number(context.targeted_lifts[0].weight_kg),60);
+    assert.equal(Number(context.targeted_lifts[0].weight),60);
     const reviewedContext=(calls[2].data as {training:typeof context;as_of_utc:string}).training;
     assert.deepEqual(reviewedContext.targeted_lifts,context.targeted_lifts);
     assert.match((calls[2].data as {as_of_utc:string}).as_of_utc,/^\d{4}-\d{2}-\d{2}$/);assert.doesNotMatch(serialized,/OTHER USER SECRET LIFT|PRIVATE NOTE|private title|@example.invalid/);
@@ -173,11 +177,23 @@ test("review gets previous turns and evidence without mutating the generator con
   const training={units:{weight_unit:"lb"},matched_exercises:["Bench press"],targeted_lifts:[{date:"2026-10-23",exercise_name:"Bench press",weight_kg:"88.451",reps:5,set_number:1,session_rank:1}],lifts:[],exercise_overview:[],runs:[],goals:[],coverage:"Bounded sample"};
   const payload=reviewPayload(input,{answer:"Start conservatively.",days:[]},training,"2026-12-10");
   assert.match(JSON.stringify(payload.request),/195 lb/);
-  assert.equal(payload.training?.targeted_lifts[0].weight_kg,"88.451");
+  assert.equal(payload.training?.targeted_lifts[0].weight,195);
+  assert.equal(training.targeted_lifts[0].weight_kg,"88.451");
   for(const question of ["What was my most recent logged bench press?","What was my latest bench press?","What was my last bench press?","Based on my logged workouts, what was my most recent bench press performance?"]){
     assert.equal(explicitlyPersonalized(question),true);
     assert.match(verifiedHistoryNotice(training,question)??"",/195 lb × 5 reps/);
   }
   assert.equal(explicitlyPersonalized("What is a Romanian deadlift?"),false);
   assert.equal(verifiedHistoryNotice(training,"Write an essay"),null);
+});
+
+test("model context converts weights, distances, paces and goals without changing metric source",()=>{
+  const context={units:{weight_unit:"lb",distance_unit:"mi"},matched_exercises:["Incline DB Bench"],targeted_lifts:[{date:"2026-11-02",exercise_name:"Incline DB Bench",weight_kg:"24.948",reps:8,set_number:1,session_rank:1}],lifts:[],exercise_overview:[],runs:[{date:"2026-11-02",distance_km:"8.04672",pace_seconds_per_km:360}],goals:[{target_weight_kg:"142.882",target_distance_km:"8.04672",target_pace_seconds_per_km:360}],coverage:"Bounded sample"};
+  const converted=modelTrainingContext(context)!;
+  assert.equal(converted.targeted_lifts[0].weight,55);assert.equal(converted.runs[0].distance,5);assert.equal(converted.runs[0].pace_seconds_per_unit,579);
+  assert.equal(converted.goals[0].target_weight,315);assert.equal(converted.goals[0].target_distance,5);assert.equal(converted.goals[0].target_pace_seconds_per_unit,579);
+  assert.doesNotMatch(JSON.stringify(converted),/weight_kg|distance_km|pace_seconds_per_km/);
+  assert.equal(context.targeted_lifts[0].weight_kg,"24.948");
+  const metric=modelTrainingContext({...context,units:{weight_unit:"kg",distance_unit:"km"}})!;
+  assert.equal(metric.targeted_lifts[0].weight,24.948);assert.equal(metric.runs[0].pace_seconds_per_unit,360);
 });
